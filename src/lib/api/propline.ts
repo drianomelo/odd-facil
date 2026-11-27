@@ -54,7 +54,7 @@ function makeOddsPath(): string {
 
 export async function getPlayerGameLogs(player: string, limit = 20, revalidate = 21600): Promise<PlayerGameLog[]> {
   // Keep this query order stable after refreshing the cached player-team fields.
-  const statTypes = 'assists,minutes,points,points_rebounds_assists,rebounds,threes';
+  const statTypes = 'assists,minutes,points,points_rebounds_assists,rebounds,rebounds_assists,threes';
   const path = `/players/${encodeURIComponent(player)}/games?limit=${limit}&stat_type=${statTypes}`;
   const { body } = await getJson(path, revalidate);
   const bodyRecord = body as JsonRecord;
@@ -336,6 +336,7 @@ export function propMarketLabel(market: PlayerPropMarket): string {
     player_points: 'Pontos',
     player_rebounds: 'Rebotes',
     player_assists: 'Assistências',
+    player_rebounds_assists: 'Rebotes + assistências',
     player_threes: 'Cestas de 3',
     player_points_rebounds_assists: 'Pontos + rebotes + assistências',
   }[market];

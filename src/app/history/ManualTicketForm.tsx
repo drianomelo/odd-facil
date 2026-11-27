@@ -28,6 +28,7 @@ const MARKETS: Array<{ id: PlayerPropMarket; label: string }> = [
   { id: "player_points", label: "Pontos" },
   { id: "player_rebounds", label: "Rebotes" },
   { id: "player_assists", label: "Assistências" },
+  { id: "player_rebounds_assists", label: "Rebotes + assistências" },
   { id: "player_threes", label: "Cestas de 3" },
 ];
 

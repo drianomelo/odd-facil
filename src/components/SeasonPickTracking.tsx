@@ -19,6 +19,7 @@ type ResponseData = { season: string; summary: Omit<MarketSummary, 'market'>; ma
 
 const MARKET_LABELS: Record<PlayerPropMarket, string> = {
   player_points: 'Pontos', player_rebounds: 'Rebotes', player_assists: 'Assistências',
+  player_rebounds_assists: 'Rebotes + assistências',
   player_threes: 'Cestas de 3', player_points_rebounds_assists: 'Pontos + rebotes + assistências',
 };
 const RESULT_LABELS: Record<string, string> = { won: 'Acertou', lost: 'Errou', push: 'Push', void: 'Anulada' };

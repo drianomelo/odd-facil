@@ -39,6 +39,7 @@ const MARKET_STAT: Record<string, string> = {
   player_points: 'points',
   player_rebounds: 'rebounds',
   player_assists: 'assists',
+  player_rebounds_assists: 'rebounds_assists',
   player_threes: 'threes',
   player_points_rebounds_assists: 'points_rebounds_assists',
 };
@@ -60,6 +61,11 @@ export function getGradeablePlayerPropUpdates(
       && (rawActual === null || rawActual === undefined || rawActual === '')) {
       const components = [log.stats.points, log.stats.rebounds, log.stats.assists].map(Number);
       if (components.every(Number.isFinite)) rawActual = components.reduce((total, value) => total + value, 0);
+    }
+    if (forecast.market === 'player_rebounds_assists'
+      && (rawActual === null || rawActual === undefined || rawActual === '')) {
+      const components = [log.stats.rebounds, log.stats.assists].map(Number);
+      if (components.every(Number.isFinite)) rawActual = components[0] + components[1];
     }
     const numericActual = rawActual === null || rawActual === undefined || rawActual === ''
       ? undefined

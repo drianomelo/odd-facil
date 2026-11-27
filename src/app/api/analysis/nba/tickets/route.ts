@@ -59,6 +59,7 @@ function marketActual(market: typeof MARKET_VALUES[number], row: typeof playerGa
   if (market === 'player_points') return row.points;
   if (market === 'player_rebounds') return row.rebounds;
   if (market === 'player_assists') return row.assists;
+  if (market === 'player_rebounds_assists') return row.rebounds + row.assists;
   if (market === 'player_threes') return row.threes;
   return row.points + row.rebounds + row.assists;
 }

@@ -111,6 +111,7 @@ function actualFor(market: string, row: any): number | undefined {
   if (market === 'player_rebounds') return row.rebounds;
   if (market === 'player_assists') return row.assists;
   if (market === 'player_threes') return row.threes;
+  if (market === 'player_rebounds_assists') return row.rebounds + row.assists;
   if (market === 'player_points_rebounds_assists') return row.points + row.rebounds + row.assists;
   return undefined;
 }

@@ -2,6 +2,7 @@ export type SeasonPickMarket =
   | 'player_points'
   | 'player_rebounds'
   | 'player_assists'
+  | 'player_rebounds_assists'
   | 'player_threes'
   | 'player_points_rebounds_assists';
 
@@ -50,6 +51,7 @@ const STAT_BY_MARKET: Record<SeasonPickMarket, (game: SeasonPlayerGame) => numbe
   player_points: game => Number(game.points),
   player_rebounds: game => Number(game.rebounds),
   player_assists: game => Number(game.assists),
+  player_rebounds_assists: game => Number(game.rebounds) + Number(game.assists),
   player_threes: game => Number(game.threes),
   player_points_rebounds_assists: game => Number(game.points) + Number(game.rebounds) + Number(game.assists),
 };

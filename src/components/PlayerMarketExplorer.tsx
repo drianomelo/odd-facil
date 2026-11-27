@@ -103,6 +103,13 @@ const MARKETS: Market[] = [
     average: (player) => player.assists,
   },
   {
+    id: "player_rebounds_assists",
+    label: "Rebotes + Assistências",
+    short: "REB+AST",
+    stat: (log) => log.rebounds + log.assists,
+    average: (player) => player.rebounds + player.assists,
+  },
+  {
     id: "player_threes",
     label: "Cestas de 3",
     short: "3PM",
@@ -135,7 +142,7 @@ type SeasonResponse = {
 };
 const MIN_AVERAGE_MINUTES = 20;
 const MAX_ROTATION_PLAYERS_PER_TEAM = 7;
-const MIN_5_OF_5_OVER_DECIMAL_ODDS = 1.6;
+const MIN_HIGHLIGHT_OVER_DECIMAL_ODDS = 1.6;
 
 function normalize(value: string) {
   return value
@@ -409,7 +416,8 @@ export function PlayerMarketExplorer() {
     );
     return byPlayer;
   }, [teamMarketLines, players]);
-  const perfectFiveLines = useMemo(() => {
+  const today = formatAppDate(new Date(), "yyyy-MM-dd");
+  const highHitLines = useMemo(() => {
     const qualified = allMarketLines.flatMap((marketLine) => {
       const player = players.find(
         (item) => normalize(item.player) === normalize(marketLine.player),
@@ -417,33 +425,37 @@ export function PlayerMarketExplorer() {
       const marketOption = MARKETS.find(
         (item) => item.id === marketLine.market,
       );
-      if (!player || !marketOption || player.logs.length < 5) return [];
+      if (
+        !player ||
+        !marketOption ||
+        player.logs.length < 10 ||
+        formatAppDate(marketLine.commenceTime, "yyyy-MM-dd") !== today
+      ) return [];
       // Require every quoted Over price to clear the floor. This avoids a
       // single outlier making an otherwise unrealistic line look eligible.
       const minimumOverPrice = minimumOverDecimalPrice(marketLine);
       if (
         minimumOverPrice === null ||
-        minimumOverPrice < MIN_5_OF_5_OVER_DECIMAL_ODDS
+        minimumOverPrice < MIN_HIGHLIGHT_OVER_DECIMAL_ODDS
       )
         return [];
-      // Only compare a player's own team's current line and exactly five games
-      // from the configured current season.
+      // Only compare today's game with ten games from the current season.
       if (
         normalizeTeam(player.team) !== normalizeTeam(marketLine.homeTeam) &&
         normalizeTeam(player.team) !== normalizeTeam(marketLine.awayTeam)
       )
         return [];
-      const sample = player.logs.slice(0, 5);
+      const sample = player.logs.slice(0, 10);
       const values = sample.map(marketOption.stat);
       const hits = values.filter((value) => value > marketLine.line).length;
-      if (sample.length !== 5 || hits !== 5) return [];
+      if (sample.length !== 10 || hits < 9) return [];
       const average =
         values.reduce((sum, value) => sum + value, 0) / sample.length;
       return [{ player, marketLine, hits, sample: sample.length, average }];
     });
 
     // PropLine can return slightly different main lines across books. Keep one
-    // card per player and market, showing the highest line still cleared 5/5.
+    // card per player and market, showing the highest qualifying line.
     const unique = new Map<string, (typeof qualified)[number]>();
     for (const item of qualified) {
       const key = `${item.player.playerId}:${item.marketLine.market}`;
@@ -461,12 +473,13 @@ export function PlayerMarketExplorer() {
 
     return Array.from(unique.values()).sort(
       (a, b) =>
+        b.hits - a.hits ||
         Date.parse(a.marketLine.commenceTime) -
           Date.parse(b.marketLine.commenceTime) ||
         a.player.player.localeCompare(b.player.player, "pt-BR") ||
         a.marketLine.market.localeCompare(b.marketLine.market),
     );
-  }, [allMarketLines, players]);
+  }, [allMarketLines, players, today]);
   const teamHighlights = useMemo(() => {
     const compared = teamMarketLines
       .flatMap((marketLine) => {
@@ -480,7 +493,7 @@ export function PlayerMarketExplorer() {
         const minimumOverPrice = minimumOverDecimalPrice(marketLine);
         if (
           minimumOverPrice === null ||
-          minimumOverPrice < MIN_5_OF_5_OVER_DECIMAL_ODDS
+          minimumOverPrice < MIN_HIGHLIGHT_OVER_DECIMAL_ODDS
         )
           return [];
         const sample = player.logs.slice(0, 10);
@@ -589,8 +602,8 @@ export function PlayerMarketExplorer() {
         aria-labelledby="hero-players-title"
         className="mb-7 w-full overflow-hidden border-b border-white/10"
       >
-          <div className="mx-auto flex max-w-[1440px] items-center justify-between overflow-hidden px-4 pt-3 sm:px-7 lg:px-10">
-            <div className="flex flex-col gap-3">
+          <div className="mx-auto flex max-w-[1440px] flex-col overflow-hidden px-4 pt-5 sm:px-7 xl:flex-row xl:items-center xl:justify-between xl:px-10 xl:pt-3">
+            <div className="relative z-10 flex shrink-0 flex-col gap-3 pb-4 xl:pb-0">
               <div className="flex flex-col gap-5 rounded-full text-base tracking-widest text-white">
                 <span className="inline-flex items-center gap-3 font-semibold">
                   <span className="w-10 h-10 -mt-1 shadow-[0_0_0_4px_rgba(0,208,132,0.12)] border-2 border-[#00D084] rounded-full bg-[#07090B] flex items-center justify-center animate-pulse">
@@ -615,7 +628,7 @@ export function PlayerMarketExplorer() {
             </div>
 
             <div
-              className="flex flex-row-reverse"
+              className="flex w-full flex-row-reverse overflow-hidden xl:w-auto xl:overflow-visible"
               aria-label="Imagens de jogadores da NBA"
             >
               {HERO_PLAYERS.map((player, index) => (
@@ -637,7 +650,7 @@ export function PlayerMarketExplorer() {
           </div>
       </section>
 
-      <div className="mx-auto max-w-[1440px] px-4 pb-12 sm:px-7 lg:px-0">
+      <div className="mx-auto max-w-[1440px] px-4 pb-12 sm:px-7 lg:px-8 xl:px-10">
 
         <nav aria-label="Etapas da análise" className="mb-7 w-full py-2">
           <div className="relative flex w-full items-start">
@@ -747,12 +760,12 @@ export function PlayerMarketExplorer() {
                     id="perfect-lines-title"
                     className="text-xl font-bold text-white sm:text-2xl"
                   >
-                    Linhas superadas em 100% dos últimos 5 jogos
+                    Mercados com 90% ou mais nos últimos 10 jogos
                   </h2>
                   <p className="mt-1 max-w-3xl text-sm leading-5 text-white/55">
-                    Até sete atletas por time com média de 20 minutos ou mais ·
-                    linhas de Mais de comparadas com cinco jogos desta
-                    temporada.
+                    Jogos de hoje · até sete atletas por time com média de 20
+                    minutos ou mais · linhas de Mais de comparadas com dez jogos
+                    desta temporada.
                   </p>
                 </div>
                 <div className="flex items-center gap-3">
@@ -788,9 +801,9 @@ export function PlayerMarketExplorer() {
                   Não consegui carregar as linhas atuais. {marketError}
                 </p>
               )}
-              {perfectFiveLines.length ? (
+              {highHitLines.length ? (
                 <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                  {perfectFiveLines.map((item) => {
+                  {highHitLines.map((item) => {
                     const marketOption = MARKETS.find(
                       (option) => option.id === item.marketLine.market,
                     )!;
@@ -835,7 +848,7 @@ export function PlayerMarketExplorer() {
                             </div>
                           </div>
                           <span className="shrink-0 rounded-full bg-[#00D084]/10 px-2.5 py-1 text-[10px] font-extrabold text-[#00D084]">
-                            5/5 · 100%
+                            {item.hits}/10 · {item.hits * 10}%
                           </span>
                         </div>
                         <div className="mt-4 border-t border-white/8 pt-3">
@@ -889,7 +902,7 @@ export function PlayerMarketExplorer() {
                     {marketData?.message ||
                       (marketError
                         ? "Tente atualizar para consultar novamente."
-                        : `Ainda não há linhas de mercado com 5 acertos em 5 jogos registrados na temporada ${season}.`)}
+                        : `Ainda não há linhas de jogos de hoje com pelo menos 9 acertos nos últimos 10 jogos da temporada ${season}.`)}
                   </div>
                 )
               )}

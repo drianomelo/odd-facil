@@ -4,15 +4,16 @@ export type PlayerPropMarket =
   | 'player_points'
   | 'player_rebounds'
   | 'player_assists'
+  | 'player_rebounds_assists'
   | 'player_threes'
   | 'player_points_rebounds_assists';
 
-// The active market set is limited to the four player markets visible in the
-// user's Betby slips. PRA remains in PlayerPropMarket for grading older records.
+// PRA remains in PlayerPropMarket for grading older records.
 export const BETBY_PLAYER_PROP_MARKETS = [
   'player_points',
   'player_rebounds',
   'player_assists',
+  'player_rebounds_assists',
   'player_threes',
 ] as const satisfies readonly PlayerPropMarket[];
 
@@ -156,6 +157,7 @@ const STAT_FIELDS: Record<PlayerPropMarket, string[]> = {
   player_points: ['points'],
   player_rebounds: ['rebounds'],
   player_assists: ['assists'],
+  player_rebounds_assists: ['rebounds_assists', 'reb_assists'],
   player_threes: ['threes', 'three_pointers_made'],
   player_points_rebounds_assists: ['points_rebounds_assists', 'pra'],
 };
@@ -170,6 +172,11 @@ export function getStat(log: PlayerGameLog, market: PlayerPropMarket): number | 
     const rebounds = Number(log.stats.rebounds);
     const assists = Number(log.stats.assists);
     if ([points, rebounds, assists].every(Number.isFinite)) return points + rebounds + assists;
+  }
+  if (market === 'player_rebounds_assists') {
+    const rebounds = Number(log.stats.rebounds);
+    const assists = Number(log.stats.assists);
+    if ([rebounds, assists].every(Number.isFinite)) return rebounds + assists;
   }
   return undefined;
 }
