@@ -80,6 +80,7 @@ function seasonPickActual(market, row) {
     case 'player_points': return row.points;
     case 'player_rebounds': return row.rebounds;
     case 'player_assists': return row.assists;
+    case 'player_rebounds_assists': return row.rebounds + row.assists;
     case 'player_threes': return row.threes;
     case 'player_points_rebounds_assists': return row.points + row.rebounds + row.assists;
     default: return undefined;

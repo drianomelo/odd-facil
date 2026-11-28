@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   ArrowRight,
@@ -231,6 +231,8 @@ function formatRate(rate: ReturnType<typeof getLineRates>[number]) {
 export function PlayerMarketExplorer() {
   const [players, setPlayers] = useState<SeasonPlayer[]>([]);
   const [season, setSeason] = useState("");
+  const [seasonRefreshKey, setSeasonRefreshKey] = useState(0);
+  const lastSeasonRefreshAt = useRef(Date.now());
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState("");
   const [selectedTeam, setSelectedTeam] = useState<string | null>(null);
@@ -247,6 +249,7 @@ export function PlayerMarketExplorer() {
 
   useEffect(() => {
     let active = true;
+    setLoadError("");
     fetch("/api/analysis/nba/season-base", { cache: "no-store" })
       .then(async (response) => {
         const body = (await response.json()) as SeasonResponse;
@@ -286,6 +289,24 @@ export function PlayerMarketExplorer() {
       });
     return () => {
       active = false;
+    };
+  }, [seasonRefreshKey]);
+
+  useEffect(() => {
+    const refreshIfDue = () => {
+      if (document.visibilityState !== "visible") return;
+      const now = Date.now();
+      if (now - lastSeasonRefreshAt.current < 5 * 60 * 1000) return;
+      lastSeasonRefreshAt.current = now;
+      setSeasonRefreshKey((key) => key + 1);
+    };
+    const interval = window.setInterval(refreshIfDue, 5 * 60 * 1000);
+    document.addEventListener("visibilitychange", refreshIfDue);
+    window.addEventListener("focus", refreshIfDue);
+    return () => {
+      window.clearInterval(interval);
+      document.removeEventListener("visibilitychange", refreshIfDue);
+      window.removeEventListener("focus", refreshIfDue);
     };
   }, []);
 
