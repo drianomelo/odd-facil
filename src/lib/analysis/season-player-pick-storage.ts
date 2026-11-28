@@ -2,7 +2,7 @@ import 'server-only';
 import { and, count, eq, gte, inArray, lt } from 'drizzle-orm';
 import { Game } from '@/types';
 import { db } from '@/lib/db';
-import { playerGameStats, playerPropTicketLegs, playerPropTickets, seasonPlayerPicks } from '@/lib/db/schema';
+import { playerGameStats, seasonPlayerPicks } from '@/lib/db/schema';
 import { buildSeasonPlayerPicks, SeasonPickMarket } from './season-player-picks';
 import { BETBY_PLAYER_PROP_MARKETS } from './player-props';
 
@@ -41,29 +41,13 @@ export async function getAndStoreSeasonPlayerPicks(input: {
   const season = seasonFor(seasonStart);
   const eventIds = fixtures.map(fixture => fixture.id);
 
-  const [logs, manualRows] = await Promise.all([
-    db.select().from(playerGameStats).where(and(
+  const logs = await db.select().from(playerGameStats).where(and(
       eq(playerGameStats.season, season),
       gte(playerGameStats.game_date, new Date(`${seasonStart}T00:00:00.000Z`)),
       lt(playerGameStats.game_date, input.to),
-    )),
-    db.select({ market: playerPropTicketLegs.market, result: playerPropTicketLegs.result })
-      .from(playerPropTicketLegs)
-      .innerJoin(playerPropTickets, eq(playerPropTicketLegs.ticket_id, playerPropTickets.id))
-      .where(and(
-        eq(playerPropTickets.source, 'manual'),
-        gte(playerPropTicketLegs.commence_time, new Date(`${seasonStart}T00:00:00.000Z`)),
-      )),
-  ]);
+    ));
 
-  const personalByMarket = Object.fromEntries(MARKETS.map(market => {
-    const rows = manualRows.filter(row => row.market === market);
-    const wins = rows.filter(row => row.result === 'won').length;
-    const losses = rows.filter(row => row.result === 'lost').length;
-    return [market, { wins, losses, total: wins + losses }];
-  })) as Record<SeasonPickMarket, { wins: number; losses: number; total: number }>;
-
-  const picks = buildSeasonPlayerPicks({ games: fixtures, logs, personalByMarket, markets: MARKETS });
+  const picks = buildSeasonPlayerPicks({ games: fixtures, logs, markets: MARKETS });
   const fixtureById = new Map(fixtures.map(fixture => [fixture.id, fixture]));
   const rows = picks.flatMap(pick => {
     const fixture = fixtureById.get(pick.gameId);
@@ -89,7 +73,6 @@ export async function getAndStoreSeasonPlayerPicks(input: {
       details: {
         last5Average: pick.last5Average,
         game: pick.game,
-        personalRecord: pick.personalRecord,
       },
     }];
   });

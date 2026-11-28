@@ -22,24 +22,6 @@ export default function HomePage() {
               NBA
             </span>
           </Link>
-          <nav
-            aria-label="Navegação principal"
-            className="flex h-16 shrink-0 items-center gap-3 text-[11px] font-semibold sm:gap-6 sm:text-sm"
-          >
-            <Link
-              href="/"
-              aria-current="page"
-              className="relative inline-flex h-full shrink-0 items-center text-[#00519F] after:absolute after:inset-x-0 after:-bottom-px after:h-0.5 after:bg-[#00519F]"
-            >
-              Análise
-            </Link>
-            <Link
-              href="/performance"
-              className="inline-flex h-full shrink-0 items-center text-white/50 transition hover:text-white"
-            >
-              Minhas apostas
-            </Link>
-          </nav>
         </div>
       </header>
       <PlayerMarketExplorer />

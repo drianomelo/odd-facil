@@ -44,7 +44,6 @@ export interface SeasonPlayerPick {
   hits: number;
   sampleSize: number;
   observedRate: number;
-  personalRecord: { wins: number; losses: number; total: number };
 }
 
 const STAT_BY_MARKET: Record<SeasonPickMarket, (game: SeasonPlayerGame) => number> = {
@@ -74,7 +73,6 @@ function mean(values: number[]) {
 export function buildSeasonPlayerPicks(input: {
   games: SeasonScheduleGame[];
   logs: SeasonPlayerGame[];
-  personalByMarket: Record<SeasonPickMarket, { wins: number; losses: number; total: number }>;
   markets?: SeasonPickMarket[];
   maxPerGame?: number;
   minSampleSize?: number;
@@ -145,7 +143,6 @@ export function buildSeasonPlayerPicks(input: {
         if (recentAverage <= olderAverage || overHits / values.length < 0.5) continue;
         const side = 'Over';
         const hits = overHits;
-        const personalRecord = input.personalByMarket[market] || { wins: 0, losses: 0, total: 0 };
         candidates.push({
           id: `${fixture.id}:${player.playerId}:${market}`,
           gameId: fixture.id,
@@ -162,7 +159,6 @@ export function buildSeasonPlayerPicks(input: {
           hits,
           sampleSize: values.length,
           observedRate: hits / values.length,
-          personalRecord: { ...personalRecord },
         });
       }
     }

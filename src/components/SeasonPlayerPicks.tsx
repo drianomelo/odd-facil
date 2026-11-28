@@ -89,13 +89,6 @@ export function SeasonPlayerPicks({
                   <TrendingUp size={14} aria-hidden="true" />
                   {pick.hits}/{pick.sampleSize} jogos nessa direção
                 </span>
-                <span
-                  className="whitespace-nowrap text-xs text-slate-500"
-                  title="Resultados dos seus palpites registrados neste mercado"
-                >
-                  Seu histórico: {pick.personalRecord.wins}-
-                  {pick.personalRecord.losses}
-                </span>
               </div>
             </li>
           ))}

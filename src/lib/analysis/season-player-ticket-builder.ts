@@ -13,11 +13,7 @@ function normalizePlayer(name: string) {
 function evidenceScore(pick: SeasonPlayerPick) {
   // Light smoothing keeps a 1/1 result from outranking a strong, larger sample by itself.
   const seasonRate = (pick.hits + 1) / (pick.sampleSize + 2);
-  const personalTotal = pick.personalRecord.wins + pick.personalRecord.losses;
-  const personalRate = (pick.personalRecord.wins + 1) / (personalTotal + 2);
-  // The user's manually recorded outcomes contribute a small, capped market-level prior.
-  const personalWeight = Math.min(0.2, personalTotal / 25 * 0.2);
-  return seasonRate * (1 - personalWeight) + personalRate * personalWeight;
+  return seasonRate;
 }
 
 function rankPicks(picks: SeasonPlayerPick[]) {

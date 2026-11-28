@@ -40,7 +40,7 @@ try {
   console.log('Registros que serão removidos:');
   for (const [table, count] of Object.entries(counts)) console.log(`- ${table}: ${count}`);
   console.log(`- player_prop_forecasts sem resultado real: ${ungradedForecastCount.count}`);
-  console.log('\nSerão preservados: bilhetes pessoais e suas seleções, previsões que contêm valor real de jogo, equipes e partidas/resultados.');
+  console.log('\nSerão preservados: dados legados de bilhetes e suas seleções, previsões que contêm valor real de jogo, equipes e partidas/resultados.');
 
   if (!apply) {
     console.log('\nPrévia concluída. Nada foi apagado. Para fazer a limpeza, rode: npm run data:reset -- --apply');

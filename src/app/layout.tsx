@@ -7,7 +7,7 @@ const mono = JetBrains_Mono({ subsets: ['latin'], variable: '--font-mono', displ
 
 export const metadata: Metadata = {
   title: 'Odd Fácil - Mercados de jogadores NBA',
-  description: 'Compare jogadores da NBA com linhas atuais de mercado e acompanhe seus bilhetes pessoais.',
+  description: 'Compare jogadores da NBA com linhas atuais de mercado e resultados recentes da temporada.',
   metadataBase: new URL('https://odd-facil.vercel.app'),
   openGraph: {
     title: 'Odd Fácil',

@@ -1,12 +1,9 @@
 import { NextResponse } from 'next/server';
 import { and, eq, gte } from 'drizzle-orm';
 import { db } from '@/lib/db';
-import { playerGameStats, playerPropTicketLegs, playerPropTickets } from '@/lib/db/schema';
-import { BETBY_PLAYER_PROP_MARKETS } from '@/lib/analysis/player-props';
+import { playerGameStats } from '@/lib/db/schema';
 
 export const dynamic = 'force-dynamic';
-
-const MARKETS = BETBY_PLAYER_PROP_MARKETS;
 
 function currentSeason(start: string) {
   const year = Number(start.slice(0, 4));
@@ -80,36 +77,12 @@ export async function GET() {
       };
     }).sort((a, b) => b.games - a.games || b.points - a.points || a.player.localeCompare(b.player, 'pt-BR'));
 
-    const manualPicks = await db.select({
-      market: playerPropTicketLegs.market,
-      result: playerPropTicketLegs.result,
-      commenceTime: playerPropTicketLegs.commence_time,
-    }).from(playerPropTicketLegs)
-      .innerJoin(playerPropTickets, eq(playerPropTicketLegs.ticket_id, playerPropTickets.id))
-      .where(and(
-        eq(playerPropTickets.source, 'manual'),
-        gte(playerPropTicketLegs.commence_time, new Date(`${seasonStart}T00:00:00.000Z`)),
-      ));
-
-    const picksByMarket = MARKETS.map(market => {
-      const picks = manualPicks.filter(pick => pick.market === market);
-      const wins = picks.filter(pick => pick.result === 'won').length;
-      const losses = picks.filter(pick => pick.result === 'lost').length;
-      const pushes = picks.filter(pick => pick.result === 'push').length;
-      const voids = picks.filter(pick => pick.result === 'void').length;
-      const pending = picks.filter(pick => !pick.result).length;
-      const decided = wins + losses;
-      return { market, total: picks.length, wins, losses, pushes, voids, pending, accuracy: decided ? wins / decided : null };
-    });
-
     return NextResponse.json({
       season,
       gameCount: new Set(allGameRows.map(row => row.event_id)).size,
       teamsCount: new Set(allGameRows.map(row => row.team)).size,
       playerAppearances: playedRows.length,
       playerCount: players.length,
-      manualPicks: manualPicks.length,
-      picksByMarket,
       players,
       fetchedAt: new Date().toISOString(),
     });

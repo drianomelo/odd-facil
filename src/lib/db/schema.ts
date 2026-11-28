@@ -285,6 +285,8 @@ export const seasonPlayerPicks = pgTable('season_player_picks', {
   season_player_idx: index('season_player_pick_season_player_idx').on(table.season, table.player_id),
 }));
 
+// Keep these legacy tables mapped so existing personal bets are not dropped by schema sync.
+// No active application route reads or writes them.
 export const playerPropTickets = pgTable('player_prop_tickets', {
   id: uuid('id').defaultRandom().primaryKey(),
   source: varchar('source', { length: 20 }).default('personal').notNull(),

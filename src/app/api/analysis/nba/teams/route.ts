@@ -1,11 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { and, count, desc, eq, isNotNull, lte, sql } from 'drizzle-orm';
+import { and, count, eq, isNotNull, lte, sql } from 'drizzle-orm';
 import { db } from '@/lib/db';
-import { playerPropForecasts, playerPropTicketLegs, playerPropTickets } from '@/lib/db/schema';
+import { playerPropForecasts } from '@/lib/db/schema';
 import { PLAYER_PROP_MODEL_VERSION } from '@/lib/analysis/player-prop-storage';
 import { NBA_REGULAR_SEASON_START } from '@/lib/analysis/nba-season';
-import { getNbaSeasonPhase } from '@/lib/analysis/nba-season';
-import { getTicketOutcome } from '@/lib/analysis/ticket-result';
 import { NBA_PREDICTIONS_ENABLED } from '@/lib/analysis/prediction-controls';
 
 export const dynamic = 'force-dynamic';
@@ -50,16 +48,6 @@ function canonicalTeam(value: string): string {
   return TEAM_ALIASES[key] || NBA_TEAM_NAMES.find(name => normalized(name) === key) || value;
 }
 
-function recordOutcome(counts: OutcomeCounts, outcome: string | null) {
-  counts.total += 1;
-  if (outcome === 'won') counts.wins += 1;
-  else if (outcome === 'lost') counts.losses += 1;
-  else if (outcome === 'push/void' || outcome === 'push') counts.pushes += 1;
-  else if (outcome === 'void') counts.voids += 1;
-  else counts.pending += 1;
-  if (outcome && outcome !== 'pending') counts.settled += 1;
-}
-
 function hitRate(counts: OutcomeCounts): number | null {
   const decided = counts.wins + counts.losses;
   return decided ? counts.wins / decided : null;
@@ -74,8 +62,7 @@ export async function GET(request: NextRequest) {
     const requestedTeam = request.nextUrl.searchParams.get('team');
     const regularOnly = sql`(${playerPropForecasts.commence_time} at time zone 'America/New_York')::date >= ${NBA_REGULAR_SEASON_START}::date`;
 
-    const [forecastRows, tickets, legRows] = await Promise.all([
-      db.select({
+    const forecastRows = await db.select({
         team: playerPropForecasts.player_team,
         player: playerPropForecasts.player_name,
         total: count(),
@@ -89,57 +76,14 @@ export async function GET(request: NextRequest) {
         isNotNull(playerPropForecasts.player_team),
         regularOnly,
         ...(!NBA_PREDICTIONS_ENABLED ? [lte(playerPropForecasts.commence_time, new Date())] : []),
-      )).groupBy(playerPropForecasts.player_team, playerPropForecasts.player_name),
-      db.select({ id: playerPropTickets.id, manualOutcome: playerPropTickets.manual_outcome })
-        .from(playerPropTickets).orderBy(desc(playerPropTickets.created_at)),
-      db.select({
-        ticketId: playerPropTicketLegs.ticket_id,
-        team: playerPropTicketLegs.player_team,
-        player: playerPropTicketLegs.player_name,
-        result: playerPropForecasts.result,
-        commenceTime: playerPropForecasts.commence_time,
-      }).from(playerPropTicketLegs)
-        .leftJoin(playerPropForecasts, eq(playerPropTicketLegs.forecast_id, playerPropForecasts.id)),
-    ]);
-
-    const ticketById = new Map(tickets.map(ticket => [ticket.id, ticket]));
-    const legsByTicket = new Map<string, typeof legRows>();
-    for (const leg of legRows) legsByTicket.set(leg.ticketId, [...(legsByTicket.get(leg.ticketId) || []), leg]);
-    const personalByTeamPlayer = new Map<string, OutcomeCounts>();
-    const personalByTeam = new Map<string, OutcomeCounts>();
-    legsByTicket.forEach((ticketLegs, ticketId) => {
-      const ticket = ticketById.get(ticketId);
-      if (!ticket || ticketLegs.some(leg => !leg.commenceTime || getNbaSeasonPhase(leg.commenceTime) !== 'regular')) return;
-      const outcome = ticket.manualOutcome || getTicketOutcome(ticketLegs.map(leg => leg.result));
-      const teamPlayers = new Map<string, Set<string>>();
-      for (const leg of ticketLegs) {
-        if (!leg.team || !leg.player) continue;
-        const team = canonicalTeam(leg.team);
-        const players = teamPlayers.get(team) || new Set<string>();
-        players.add(leg.player);
-        teamPlayers.set(team, players);
-      }
-      teamPlayers.forEach((players, team) => {
-        const teamCounts = personalByTeam.get(team) || emptyCounts();
-        recordOutcome(teamCounts, outcome);
-        personalByTeam.set(team, teamCounts);
-        players.forEach(player => {
-          const key = `${team}\u0000${player}`;
-          const counts = personalByTeamPlayer.get(key) || emptyCounts();
-          recordOutcome(counts, outcome);
-          personalByTeamPlayer.set(key, counts);
-        });
-      });
-    });
+      )).groupBy(playerPropForecasts.player_team, playerPropForecasts.player_name);
 
     const teamNames = new Set<string>(NBA_TEAM_NAMES);
     forecastRows.forEach(row => { if (row.team) teamNames.add(canonicalTeam(row.team)); });
-    personalByTeam.forEach((_, team) => teamNames.add(team));
 
     const teams = Array.from(teamNames).sort((a, b) => a.localeCompare(b)).map(team => {
       const players = new Set<string>();
       forecastRows.filter(row => row.team && canonicalTeam(row.team) === team).forEach(row => players.add(row.player));
-      personalByTeamPlayer.forEach((_, key) => { const [playerTeam, player] = key.split('\u0000'); if (playerTeam === team) players.add(player); });
       const model = forecastRows.filter(row => row.team && canonicalTeam(row.team) === team).reduce((counts, row) => {
         counts.total += Number(row.total); counts.pending += Number(row.pending); counts.wins += Number(row.wins);
         counts.losses += Number(row.losses); counts.pushes += Number(row.pushes); counts.voids += Number(row.voids);
@@ -151,20 +95,13 @@ export async function GET(request: NextRequest) {
         slug: normalized(team),
         players: players.size,
         predictions: withRate(model),
-        personalTickets: withRate(personalByTeam.get(team) || emptyCounts()),
       };
     });
 
     if (!requestedTeam) return NextResponse.json({ teams });
     const selected = teams.find(team => team.slug === normalized(canonicalTeam(requestedTeam)));
     if (!selected) return NextResponse.json({ error: 'Time não encontrado.' }, { status: 404 });
-    const players = Array.from(new Set([
-      ...forecastRows.filter(row => row.team && canonicalTeam(row.team) === selected.name).map(row => row.player),
-      ...Array.from(personalByTeamPlayer.keys()).flatMap(key => {
-        const [team, player] = key.split('\u0000');
-        return team === selected.name ? [player] : [];
-      }),
-    ])).sort((a, b) => a.localeCompare(b)).map(player => ({
+    const players = Array.from(new Set(forecastRows.filter(row => row.team && canonicalTeam(row.team) === selected.name).map(row => row.player))).sort((a, b) => a.localeCompare(b)).map(player => ({
       player,
       predictions: withRate(forecastRows.filter(row => row.team && canonicalTeam(row.team) === selected.name && row.player === player).reduce((counts, row) => {
         counts.total += Number(row.total); counts.pending += Number(row.pending); counts.wins += Number(row.wins);
@@ -172,7 +109,6 @@ export async function GET(request: NextRequest) {
         counts.settled += Number(row.total) - Number(row.pending);
         return counts;
       }, emptyCounts())),
-      personalTickets: withRate(personalByTeamPlayer.get(`${selected.name}\u0000${player}`) || emptyCounts()),
     }));
     return NextResponse.json({ team: selected, players });
   } catch (error) {

@@ -142,10 +142,9 @@ export async function GET(request: NextRequest) {
     }
     const rows: any[] = [];
     for (const event of Array.from(events.values())) rows.push(...extractRows(await json(`${ESPN}/summary?event=${encodeURIComponent(event.id)}`), event, season));
-    if (!rows.length) return NextResponse.json({ success: true, games: 0, rows: 0, manualLegsGraded: 0, message: 'Nenhum boxscore final nos últimos quatro dias.' });
+    if (!rows.length) return NextResponse.json({ success: true, games: 0, rows: 0, message: 'Nenhum boxscore final nos últimos quatro dias.' });
 
     const sql = postgres(process.env.DATABASE_URL, { max: 1, connect_timeout: 10, prepare: false });
-    let manualLegsGraded = 0;
     let seasonPicksGraded = 0;
     try {
       await sql.begin(async tx => {
@@ -154,15 +153,6 @@ export async function GET(request: NextRequest) {
           values (${row.season},${row.eventId},${row.gameDate},${row.playerId},${row.playerName},${row.team},${row.opponent},${row.minutes},${row.played},${row.points},${row.rebounds},${row.assists},${row.threes},${row.fieldGoalsMade},${row.fieldGoalsAttempted},${row.threesAttempted},${row.freeThrowsMade},${row.freeThrowsAttempted},${row.offensiveRebounds},${row.defensiveRebounds},${row.steals},${row.blocks},${row.turnovers},${row.personalFouls},${row.plusMinus},'espn-public',${row.sourceUrl},now())
           on conflict (event_id,player_id) do update set game_date=excluded.game_date,player_name=excluded.player_name,team=excluded.team,opponent=excluded.opponent,minutes=excluded.minutes,played=excluded.played,points=excluded.points,rebounds=excluded.rebounds,assists=excluded.assists,threes=excluded.threes,field_goals_made=excluded.field_goals_made,field_goals_attempted=excluded.field_goals_attempted,threes_attempted=excluded.threes_attempted,free_throws_made=excluded.free_throws_made,free_throws_attempted=excluded.free_throws_attempted,offensive_rebounds=excluded.offensive_rebounds,defensive_rebounds=excluded.defensive_rebounds,steals=excluded.steals,blocks=excluded.blocks,turnovers=excluded.turnovers,personal_fouls=excluded.personal_fouls,plus_minus=excluded.plus_minus,source=excluded.source,source_url=excluded.source_url,imported_at=now()`;
 
-        const pending = await tx`select leg.id,leg.player_name,leg.player_team,leg.opponent_team,leg.market,leg.line,leg.selection,leg.commence_time from player_prop_ticket_legs leg join player_prop_tickets ticket on ticket.id=leg.ticket_id where ticket.source='manual' and leg.result is null and leg.commence_time < now()`;
-        for (const leg of pending) {
-          const row = rows.filter(item => normalize(item.playerName) === normalize(leg.player_name) && normalize(item.team) === normalize(leg.player_team) && normalize(item.opponent) === normalize(leg.opponent_team) && Math.abs(item.gameDate.getTime() - new Date(leg.commence_time).getTime()) <= 12 * 60 * 60 * 1000).sort((a,b) => Math.abs(a.gameDate.getTime()-new Date(leg.commence_time).getTime()) - Math.abs(b.gameDate.getTime()-new Date(leg.commence_time).getTime()))[0];
-          if (!row) continue;
-          const actual = actualFor(leg.market, row);
-          const result = grade(leg.selection, Number(leg.line), actual);
-          const updated = await tx`update player_prop_ticket_legs set actual_value=${actual ?? null},result=${result},graded_at=now() where id=${leg.id} and result is null returning id`;
-          manualLegsGraded += updated.length;
-        }
         const picks = await tx`select id,player_id,player_team,opponent_team,market,line,selection,commence_time from season_player_picks where season=${season} and result is null and commence_time < now()`;
         for (const pick of picks) {
           const row = rows.filter(item => item.playerId === pick.player_id && normalize(item.team) === normalize(pick.player_team) && normalize(item.opponent) === normalize(pick.opponent_team) && Math.abs(item.gameDate.getTime()-new Date(pick.commence_time).getTime()) <= 12*60*60*1000).sort((a,b) => Math.abs(a.gameDate.getTime()-new Date(pick.commence_time).getTime()) - Math.abs(b.gameDate.getTime()-new Date(pick.commence_time).getTime()))[0];
@@ -174,7 +164,7 @@ export async function GET(request: NextRequest) {
         }
       });
     } finally { await sql.end({ timeout: 5 }); }
-    return NextResponse.json({ success: true, dates, games: events.size, rows: rows.length, manualLegsGraded, seasonPicksGraded });
+    return NextResponse.json({ success: true, dates, games: events.size, rows: rows.length, seasonPicksGraded });
   } catch (error) {
     console.error('[sync-season-player-stats]', error);
     return NextResponse.json({ success: false, error: error instanceof Error ? error.message : 'Falha ao sincronizar resultados' }, { status: 500 });

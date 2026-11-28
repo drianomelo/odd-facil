@@ -231,8 +231,6 @@ async function main() {
   const sql = postgres(process.env.DATABASE_URL, { max: 1, connect_timeout: 10, prepare: false });
   let seasonPicksGraded = 0;
   let seasonPicksVoided = 0;
-  let manualTicketLegsGraded = 0;
-  let manualTicketLegsVoided = 0;
   try {
     await sql.begin(async transaction => {
       for (const row of playerRows) {
@@ -310,34 +308,6 @@ async function main() {
         }
       }
 
-      const pendingManualLegs = await transaction`
-        select leg.id, leg.player_name, leg.player_team, leg.opponent_team, leg.market, leg.line, leg.selection, leg.commence_time
-        from player_prop_ticket_legs leg
-        inner join player_prop_tickets ticket on ticket.id = leg.ticket_id
-        where ticket.source = 'manual' and leg.result is null and leg.commence_time < now()
-      `;
-      for (const leg of pendingManualLegs) {
-        const matchingRow = playerRows
-          .filter(row => normalize(row.playerName) === normalize(leg.player_name)
-            && normalize(row.team) === normalize(leg.player_team)
-            && normalize(row.opponent) === normalize(leg.opponent_team)
-            && Math.abs(row.gameDate.getTime() - new Date(leg.commence_time).getTime()) <= 12 * 60 * 60 * 1000)
-          .sort((a, b) => Math.abs(a.gameDate.getTime() - new Date(leg.commence_time).getTime())
-            - Math.abs(b.gameDate.getTime() - new Date(leg.commence_time).getTime()))[0];
-        if (!matchingRow) continue;
-        const actual = seasonPickActual(leg.market, matchingRow);
-        const result = gradeSeasonPick(leg.selection, Number(leg.line), actual);
-        const updated = await transaction`
-          update player_prop_ticket_legs
-          set actual_value = ${actual ?? null}, result = ${result}, graded_at = now()
-          where id = ${leg.id} and result is null
-          returning id
-        `;
-        if (updated.length) {
-          if (result === 'void') manualTicketLegsVoided++;
-          else manualTicketLegsGraded++;
-        }
-      }
     });
   } finally {
     await sql.end({ timeout: 5 });
@@ -348,7 +318,6 @@ async function main() {
   console.log(`Jogos finais importados/atualizados: ${events.length}`);
   console.log(`Linhas de atletas importadas/atualizadas: ${playerRows.length}`);
   console.log(`Previsões da temporada apuradas: ${seasonPicksGraded} (${seasonPicksVoided} anuladas por DNP)`);
-  console.log(`Seleções de bilhetes pessoais apuradas: ${manualTicketLegsGraded} (${manualTicketLegsVoided} anuladas por DNP)`);
   console.log('Fonte: placares e boxscores públicos da ESPN; nenhuma chave paga é usada.');
 }
 

@@ -7,7 +7,6 @@ function pick(player: string, hits: number, sampleSize: number, market: SeasonPl
     id: player, gameId: 'game', game: 'Away @ Home', commenceTime: '2026-10-22T00:00:00Z', playerId: player,
     player, team: 'Home', market, line: 10.5, side: 'Over', seasonAverage: 12,
     last5Average: 12, hits, sampleSize, observedRate: hits / sampleSize,
-    personalRecord: { wins: 1, losses: 0, total: 1 },
   };
 }
 
@@ -31,13 +30,6 @@ describe('buildSeasonSuggestedTickets', () => {
   it('ranks sample-supported evidence above a perfect one-game signal', () => {
     const tickets = buildSeasonSuggestedTickets([pick('One Game', 1, 1), pick('Larger Sample', 7, 10)]);
     expect(tickets[0].picks[0].player).toBe('Larger Sample');
-  });
-
-  it('uses the user-recorded results for the same market as a limited ranking adjustment', () => {
-    const points = { ...pick('Points', 5, 10), personalRecord: { wins: 0, losses: 10, total: 10 } };
-    const rebounds = { ...pick('Rebounds', 5, 10, 'player_rebounds'), personalRecord: { wins: 10, losses: 0, total: 10 } };
-    const tickets = buildSeasonSuggestedTickets([points, rebounds]);
-    expect(tickets[0].picks[0].player).toBe('Rebounds');
   });
 
   it('does not repeat the same player and market across tickets, but allows another market for that player', () => {
