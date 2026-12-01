@@ -230,6 +230,7 @@ function formatRate(rate: ReturnType<typeof getLineRates>[number]) {
 
 export function PlayerMarketExplorer() {
   const [players, setPlayers] = useState<SeasonPlayer[]>([]);
+  const [allPlayers, setAllPlayers] = useState<SeasonPlayer[]>([]);
   const [season, setSeason] = useState("");
   const [seasonRefreshKey, setSeasonRefreshKey] = useState(0);
   const lastSeasonRefreshAt = useRef(Date.now());
@@ -261,7 +262,9 @@ export function PlayerMarketExplorer() {
       })
       .then((body) => {
         if (!active) return;
-        const eligible = (body.players || [])
+        const seasonPlayers = body.players || [];
+        setAllPlayers(seasonPlayers);
+        const eligible = seasonPlayers
           .filter((player) => player.minutes >= MIN_AVERAGE_MINUTES)
           .sort((a, b) => b.minutes - a.minutes || b.games - a.games);
         const teamSlots = new Map<string, number>();
@@ -367,8 +370,21 @@ export function PlayerMarketExplorer() {
             !selectedTeam ||
             normalizeTeam(player.team) === normalizeTeam(selectedTeam),
         )
-        .filter((player) =>
-          normalize(player.player).includes(normalize(search)),
+        .sort(
+          (a, b) =>
+            b.minutes - a.minutes ||
+            b.points - a.points ||
+            a.player.localeCompare(b.player, "pt-BR"),
+        ),
+    [players, selectedTeam],
+  );
+  const allTeamPlayers = useMemo(
+    () =>
+      allPlayers
+        .filter(
+          (player) =>
+            !selectedTeam ||
+            normalizeTeam(player.team) === normalizeTeam(selectedTeam),
         )
         .sort(
           (a, b) =>
@@ -376,16 +392,21 @@ export function PlayerMarketExplorer() {
             b.points - a.points ||
             a.player.localeCompare(b.player, "pt-BR"),
         ),
-    [players, selectedTeam, search],
+    [allPlayers, selectedTeam],
   );
+  const rosterPlayers = useMemo(() => {
+    const query = normalize(search);
+    const source = query ? allTeamPlayers : teamPlayers;
+    return source.filter((player) => normalize(player.player).includes(query));
+  }, [allTeamPlayers, search, teamPlayers]);
   const selectedPlayer =
-    players.find((player) => player.playerId === selectedPlayerId) || null;
+    allPlayers.find((player) => player.playerId === selectedPlayerId) || null;
   const market = MARKETS.find((item) => item.id === marketId) || MARKETS[0];
   const allMarketLines = marketData?.marketLines || [];
   const teamMarketLines = useMemo(
     () =>
       allMarketLines.filter((marketLine) => {
-        const player = players.find(
+        const player = allPlayers.find(
           (item) => normalize(item.player) === normalize(marketLine.player),
         );
         if (
@@ -399,7 +420,7 @@ export function PlayerMarketExplorer() {
           normalizeTeam(player.team) === normalizeTeam(marketLine.awayTeam)
         );
       }),
-    [allMarketLines, players, selectedTeam],
+    [allMarketLines, allPlayers, selectedTeam],
   );
   const teamPlayerLineRates = useMemo(() => {
     const byPlayer = new Map<
@@ -990,7 +1011,9 @@ export function PlayerMarketExplorer() {
                     {currentTeam?.names[0] || selectedTeam}
                   </h2>
                   <p className="text-sm text-white/55">
-                    {teamPlayers.length} jogadores com jogos registrados
+                    {normalize(search)
+                      ? `${rosterPlayers.length} resultados no elenco`
+                      : `${teamPlayers.length} em destaque · ${allTeamPlayers.length} atletas com jogos na temporada`}
                   </p>
                 </div>
               </div>
@@ -1003,7 +1026,7 @@ export function PlayerMarketExplorer() {
                 <input
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Buscar jogador"
+                  placeholder="Buscar qualquer jogador do time"
                   className="h-11 w-full rounded-xl border border-white/10 bg-[#111416] pl-10 pr-3 text-sm text-white outline-none placeholder:text-white/35 focus:border-[#00519F] focus:ring-2 focus:ring-[#00519F]/25"
                 />
               </label>
@@ -1140,9 +1163,9 @@ export function PlayerMarketExplorer() {
                 {loadError} Atualize a página quando a conexão com a base
                 voltar.
               </div>
-            ) : teamPlayers.length ? (
+            ) : rosterPlayers.length ? (
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-                {teamPlayers.map((player) => (
+                {rosterPlayers.map((player) => (
                   <button
                     key={player.playerId}
                     type="button"
@@ -1206,11 +1229,14 @@ export function PlayerMarketExplorer() {
               <div className="rounded-2xl border border-dashed border-white/15 bg-[#111416] px-6 py-12 text-center">
                 <TeamLogo team={selectedTeam} size="hero" />
                 <h3 className="mt-3 text-lg font-bold text-white">
-                  Nenhum atleta elegível neste time
+                  {normalize(search)
+                    ? "Nenhum jogador encontrado"
+                    : "Nenhum atleta elegível neste time"}
                 </h3>
                 <p className="mx-auto mt-1 max-w-lg text-sm leading-6 text-white/55">
-                  A análise lista até sete jogadores por time com média
-                  de 20 minutos ou mais nesta temporada.
+                  {normalize(search)
+                    ? "Confira a escrita do nome ou tente buscar por outra parte dele."
+                    : "A lista inicial mostra até sete jogadores por time com média de 20 minutos ou mais. Use a busca para consultar os demais atletas do elenco que já têm jogos registrados."}
                 </p>
               </div>
             )}
@@ -1248,12 +1274,12 @@ export function PlayerMarketExplorer() {
                 <input
                   value={search}
                   onChange={(event) => setSearch(event.target.value)}
-                  placeholder="Buscar"
+                  placeholder="Buscar no elenco completo"
                   className="h-10 w-full rounded-lg border border-white/10 bg-[#090B0D] pl-9 pr-3 text-sm text-white outline-none placeholder:text-white/35 focus:border-[#00D084]"
                 />
               </label>
               <div className="mt-3 max-h-[55vh] space-y-1 overflow-y-auto pr-1">
-                {teamPlayers.map((player) => (
+                {rosterPlayers.map((player) => (
                   <button
                     key={player.playerId}
                     type="button"
