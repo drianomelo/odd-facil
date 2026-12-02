@@ -110,6 +110,13 @@ const MARKETS: Market[] = [
     average: (player) => player.rebounds + player.assists,
   },
   {
+    id: "player_points_rebounds_assists",
+    label: "Pontos + Rebotes + Assistências",
+    short: "PTS+REB+AST",
+    stat: (log) => log.points + log.rebounds + log.assists,
+    average: (player) => player.points + player.rebounds + player.assists,
+  },
+  {
     id: "player_threes",
     label: "Cestas de 3",
     short: "3PM",

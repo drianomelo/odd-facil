@@ -8,12 +8,13 @@ export type PlayerPropMarket =
   | 'player_threes'
   | 'player_points_rebounds_assists';
 
-// PRA remains in PlayerPropMarket for grading older records.
+// Keep this list aligned with the player markets exposed by PropLine.
 export const BETBY_PLAYER_PROP_MARKETS = [
   'player_points',
   'player_rebounds',
   'player_assists',
   'player_rebounds_assists',
+  'player_points_rebounds_assists',
   'player_threes',
 ] as const satisfies readonly PlayerPropMarket[];
 

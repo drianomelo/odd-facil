@@ -13,8 +13,8 @@ const MARKET_LABELS: Record<PlayerPropMarket, string> = {
   player_rebounds: "Rebotes",
   player_assists: "Assistências",
   player_rebounds_assists: "Rebotes + assistências",
-  player_threes: "Cestas de 3",
   player_points_rebounds_assists: "Pontos + rebotes + assistências",
+  player_threes: "Cestas de 3",
 };
 
 export function PlayerAnalysisCard({
