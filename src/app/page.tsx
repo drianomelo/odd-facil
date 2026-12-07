@@ -22,6 +22,7 @@ export default function HomePage() {
               NBA
             </span>
           </Link>
+          <Link href="/bilhetes" className="rounded-lg border border-white/15 px-3 py-2 text-sm font-semibold text-white hover:border-emerald-400 hover:text-emerald-300">Meus bilhetes</Link>
         </div>
       </header>
       <PlayerMarketExplorer />
