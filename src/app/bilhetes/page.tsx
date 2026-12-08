@@ -643,7 +643,8 @@ export default function BilhetesPage() {
         historical: true,
       });
     }
-    const mergedGames = [...games, ...historicalGames.values()];
+    const mergedGames = [...games];
+    historicalGames.forEach(game => mergedGames.push(game));
     const firstLeg = ticket.legs[0];
     const firstGame = mergedGames.find(game => game.id === firstLeg?.event_id);
 
