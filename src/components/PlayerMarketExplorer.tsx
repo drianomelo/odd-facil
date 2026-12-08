@@ -761,7 +761,7 @@ export function PlayerMarketExplorer() {
                 className={`flex h-12 w-12 items-center justify-center rounded-full border-2 bg-[#07090B] transition-colors ${selectedPlayer ? "border-[#00519F] shadow-[0_0_0_4px_rgba(0,81,159,0.12)]" : "border-white/20"}`}
               >
                 {selectedPlayer ? (
-                  <PlayerAvatar name={selectedPlayer.player} size="sm" />
+                  <PlayerAvatar name={selectedPlayer.player} playerId={selectedPlayer.playerId} size="sm" />
                 ) : (
                   <span className="h-2.5 w-2.5 rounded-full bg-white/25" />
                 )}
@@ -885,7 +885,7 @@ export function PlayerMarketExplorer() {
                       >
                         <div className="flex items-center justify-between gap-3">
                           <div className="flex min-w-0 items-center gap-3">
-                            <PlayerAvatar name={item.player.player} size="md" />
+                            <PlayerAvatar name={item.player.player} playerId={item.player.playerId} size="md" />
                             <div className="min-w-0">
                               <p className="truncate font-bold text-white group-hover:text-[#8FF0C5]">
                                 {item.player.player}
@@ -1099,7 +1099,7 @@ export function PlayerMarketExplorer() {
                         className="group rounded-xl border border-white/10 bg-[#111416] p-4 text-left transition hover:border-[#00519F] hover:bg-[#151A1E] hover:shadow-[0_6px_18px_rgba(0,0,0,0.2)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00519F]"
                       >
                         <div className="flex items-center gap-3">
-                          <PlayerAvatar name={item.player.player} size="md" />
+                          <PlayerAvatar name={item.player.player} playerId={item.player.playerId} size="md" />
                           <div className="min-w-0">
                             <p className="truncate font-bold text-white group-hover:text-[#8CCBEE]">
                               {item.player.player}
@@ -1179,7 +1179,7 @@ export function PlayerMarketExplorer() {
                     onClick={() => choosePlayer(player)}
                     className="group flex min-w-0 items-center gap-3 rounded-2xl border border-white/10 bg-[#111416] p-4 text-left transition hover:border-[#00519F] hover:bg-[#151A1E] hover:shadow-[0_8px_22px_rgba(0,0,0,0.25)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00519F]"
                   >
-                    <PlayerAvatar name={player.player} size="lg" />
+                    <PlayerAvatar name={player.player} playerId={player.playerId} size="lg" />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-bold text-white group-hover:text-[#8CCBEE]">
                         {player.player}
@@ -1293,7 +1293,7 @@ export function PlayerMarketExplorer() {
                     onClick={() => choosePlayer(player)}
                     className={`flex w-full items-center gap-2 rounded-xl px-2 py-2 text-left ${player.playerId === selectedPlayer.playerId ? "bg-[#062A1C] text-[#00D084]" : "text-white/75 hover:bg-white/5"}`}
                   >
-                    <PlayerAvatar name={player.player} size="sm" />
+                    <PlayerAvatar name={player.player} playerId={player.playerId} size="sm" />
                     <span className="min-w-0 flex-1 truncate text-sm font-semibold">
                       {player.player}
                     </span>
@@ -1308,7 +1308,7 @@ export function PlayerMarketExplorer() {
             <div className="min-w-0 space-y-4">
               <header className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-white/8 bg-[#111416] p-5 sm:p-6">
                 <div className="flex min-w-0 items-center gap-4">
-                  <PlayerAvatar name={selectedPlayer.player} size="lg" />
+                  <PlayerAvatar name={selectedPlayer.player} playerId={selectedPlayer.playerId} size="lg" />
                   <div className="min-w-0">
                     <h2 className="truncate text-2xl font-bold text-white sm:text-3xl">
                       {selectedPlayer.player}
@@ -1398,7 +1398,7 @@ export function PlayerMarketExplorer() {
                   <div className="rounded-2xl bg-[#090B0D] p-4 text-white sm:p-6">
                     <div className="flex flex-wrap items-center justify-between gap-4 border-b border-white/10 pb-4">
                       <div className="flex min-w-0 items-center gap-3">
-                        <PlayerAvatar name={selectedPlayer.player} size="lg" />
+                        <PlayerAvatar name={selectedPlayer.player} playerId={selectedPlayer.playerId} size="lg" />
                         <div className="min-w-0">
                           <h4 className="truncate text-xl font-bold text-white sm:text-2xl">
                             {selectedPlayer.player}
@@ -1655,7 +1655,7 @@ export function PlayerMarketExplorer() {
                                 <tr key={log.eventId} className="text-white/75">
                                   <td className="sticky left-0 z-[1] min-w-[190px] bg-[#101315] px-4 py-2.5">
                                     <div className="flex items-center gap-2.5">
-                                      <PlayerAvatar name={selectedPlayer.player} size="sm" />
+                                      <PlayerAvatar name={selectedPlayer.player} playerId={selectedPlayer.playerId} size="sm" />
                                       <span className="min-w-0">
                                         <span className="block truncate font-semibold text-white">
                                           {selectedPlayer.player}

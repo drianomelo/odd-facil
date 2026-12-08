@@ -10,8 +10,8 @@ if (!cronSecret) {
 }
 
 async function run() {
-  const cronUrl = `${baseUrl}/api/cron/grade-player-props`;
-  console.log(`Chamando rotina em: ${cronUrl}`);
+  const cronUrl = `${baseUrl}/api/cron/sync-season-player-stats`;
+  console.log(`Sincronizando boxscores e apurando bilhetes em: ${cronUrl}`);
   const response = await fetch(cronUrl, {
     headers: { Authorization: `Bearer ${cronSecret}` },
   });
@@ -19,14 +19,14 @@ async function run() {
   let body = {};
   try { body = responseText ? JSON.parse(responseText) : {}; } catch { body = { response: responseText.slice(0, 300) }; }
 
-  console.log(`Apuração: HTTP ${response.status}`);
+  console.log(`Sincronização e apuração: HTTP ${response.status}`);
   console.log(JSON.stringify(body, null, 2));
 
-  if (response.ok && body.success === true && body.pendingForecasts === 0) {
-    console.log('Nenhum palpite elegível foi encontrado no banco deste endereço. A rotina só considera palpites pendentes cujo jogo começou há mais de 4 horas.');
+  if (response.ok && body.success === true && body.personalTicketLegsGraded === 0 && body.personalTicketLegsVoided === 0) {
+    console.log('Nenhuma seleção pessoal mudou de resultado. A rotina também conferiu os boxscores que já estavam salvos.');
   }
 
-  if (!response.ok || body.success !== true || body.errors > 0) {
+  if (!response.ok || body.success !== true) {
     if (response.status === 404) {
       console.error('A rota não existe nesse endereço. Confira se o npm run dev está ligado na mesma porta. Se estiver em 3001, use $env:ODD_FACIL_BASE_URL="http://localhost:3001" antes de rodar a rotina.');
     }

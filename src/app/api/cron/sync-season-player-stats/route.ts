@@ -13,6 +13,11 @@ function normalize(value: unknown) {
   return withoutNameSuffix === 'losangelesclippers' ? 'laclippers' : withoutNameSuffix;
 }
 
+function hasKnownTeam(value: unknown) {
+  const team = normalize(value);
+  return team !== '' && team !== 'timenaoinformado' && team !== 'adversarionaoinformado';
+}
+
 function appDate(offsetDays: number) {
   const date = new Date();
   const local = new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bahia', year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
@@ -41,6 +46,18 @@ async function json(url: string) {
   const response = await fetch(url, { headers: HEADERS, signal: AbortSignal.timeout(18000) });
   if (!response.ok) throw new Error(`ESPN HTTP ${response.status}: ${url}`);
   return response.json();
+}
+
+async function mapConcurrent<T, R>(items: T[], concurrency: number, task: (item: T) => Promise<R>) {
+  const results = new Array<R>(items.length);
+  let nextIndex = 0;
+  await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, async () => {
+    while (nextIndex < items.length) {
+      const index = nextIndex++;
+      results[index] = await task(items[index]);
+    }
+  }));
+  return results;
 }
 
 function extractRows(summary: any, event: any, season: string) {
@@ -135,36 +152,173 @@ export async function GET(request: NextRequest) {
   const season = `${seasonYear}-${String(seasonYear + 1).slice(-2)}`;
   try {
     const events = new Map<string, any>();
-    for (const date of dates) {
+    const boards = await Promise.all(dates.map(async date => {
       const day = date.replaceAll('-', '');
-      const board = await json(`${ESPN}/scoreboard?dates=${day}`);
+      return json(`${ESPN}/scoreboard?dates=${day}`);
+    }));
+    for (const board of boards) {
       for (const event of board.events || []) if (event.status?.type?.completed) events.set(String(event.id), event);
     }
+    const eventRows = await mapConcurrent(Array.from(events.values()), 8, async event =>
+      extractRows(await json(`${ESPN}/summary?event=${encodeURIComponent(event.id)}`), event, season),
+    );
     const rows: any[] = [];
-    for (const event of Array.from(events.values())) rows.push(...extractRows(await json(`${ESPN}/summary?event=${encodeURIComponent(event.id)}`), event, season));
-    if (!rows.length) return NextResponse.json({ success: true, games: 0, rows: 0, message: 'Nenhum boxscore final nos últimos quatro dias.' });
+    for (const gameRows of eventRows) rows.push(...gameRows);
 
     const sql = postgres(process.env.DATABASE_URL, { max: 1, connect_timeout: 10, prepare: false });
     let seasonPicksGraded = 0;
+    let seasonPicksVoided = 0;
+    let personalTicketLegsGraded = 0;
+    let personalTicketLegsVoided = 0;
     try {
       await sql.begin(async tx => {
-        for (const row of rows) await tx`
-          insert into player_game_stats (season,event_id,game_date,player_id,player_name,team,opponent,minutes,played,points,rebounds,assists,threes,field_goals_made,field_goals_attempted,threes_attempted,free_throws_made,free_throws_attempted,offensive_rebounds,defensive_rebounds,steals,blocks,turnovers,personal_fouls,plus_minus,source,source_url,imported_at)
-          values (${row.season},${row.eventId},${row.gameDate},${row.playerId},${row.playerName},${row.team},${row.opponent},${row.minutes},${row.played},${row.points},${row.rebounds},${row.assists},${row.threes},${row.fieldGoalsMade},${row.fieldGoalsAttempted},${row.threesAttempted},${row.freeThrowsMade},${row.freeThrowsAttempted},${row.offensiveRebounds},${row.defensiveRebounds},${row.steals},${row.blocks},${row.turnovers},${row.personalFouls},${row.plusMinus},'espn-public',${row.sourceUrl},now())
-          on conflict (event_id,player_id) do update set game_date=excluded.game_date,player_name=excluded.player_name,team=excluded.team,opponent=excluded.opponent,minutes=excluded.minutes,played=excluded.played,points=excluded.points,rebounds=excluded.rebounds,assists=excluded.assists,threes=excluded.threes,field_goals_made=excluded.field_goals_made,field_goals_attempted=excluded.field_goals_attempted,threes_attempted=excluded.threes_attempted,free_throws_made=excluded.free_throws_made,free_throws_attempted=excluded.free_throws_attempted,offensive_rebounds=excluded.offensive_rebounds,defensive_rebounds=excluded.defensive_rebounds,steals=excluded.steals,blocks=excluded.blocks,turnovers=excluded.turnovers,personal_fouls=excluded.personal_fouls,plus_minus=excluded.plus_minus,source=excluded.source,source_url=excluded.source_url,imported_at=now()`;
+        if (rows.length) {
+          const databaseRows = rows.map(row => ({
+            season: row.season,
+            event_id: row.eventId,
+            game_date: row.gameDate,
+            player_id: row.playerId,
+            player_name: row.playerName,
+            team: row.team,
+            opponent: row.opponent,
+            minutes: row.minutes,
+            played: row.played,
+            points: row.points,
+            rebounds: row.rebounds,
+            assists: row.assists,
+            threes: row.threes,
+            field_goals_made: row.fieldGoalsMade,
+            field_goals_attempted: row.fieldGoalsAttempted,
+            threes_attempted: row.threesAttempted,
+            free_throws_made: row.freeThrowsMade,
+            free_throws_attempted: row.freeThrowsAttempted,
+            offensive_rebounds: row.offensiveRebounds,
+            defensive_rebounds: row.defensiveRebounds,
+            steals: row.steals,
+            blocks: row.blocks,
+            turnovers: row.turnovers,
+            personal_fouls: row.personalFouls,
+            plus_minus: row.plusMinus,
+            source: 'espn-public',
+            source_url: row.sourceUrl,
+          }));
+          const columns = [
+            'season', 'event_id', 'game_date', 'player_id', 'player_name', 'team', 'opponent',
+            'minutes', 'played', 'points', 'rebounds', 'assists', 'threes', 'field_goals_made',
+            'field_goals_attempted', 'threes_attempted', 'free_throws_made', 'free_throws_attempted',
+            'offensive_rebounds', 'defensive_rebounds', 'steals', 'blocks', 'turnovers',
+            'personal_fouls', 'plus_minus', 'source', 'source_url',
+          ] as const;
+          for (let offset = 0; offset < databaseRows.length; offset += 400) {
+            await tx`
+              insert into player_game_stats ${tx(databaseRows.slice(offset, offset + 400), ...columns)}
+              on conflict (event_id,player_id) do update set
+                game_date=excluded.game_date,player_name=excluded.player_name,team=excluded.team,
+                opponent=excluded.opponent,minutes=excluded.minutes,played=excluded.played,
+                points=excluded.points,rebounds=excluded.rebounds,assists=excluded.assists,
+                threes=excluded.threes,field_goals_made=excluded.field_goals_made,
+                field_goals_attempted=excluded.field_goals_attempted,threes_attempted=excluded.threes_attempted,
+                free_throws_made=excluded.free_throws_made,free_throws_attempted=excluded.free_throws_attempted,
+                offensive_rebounds=excluded.offensive_rebounds,defensive_rebounds=excluded.defensive_rebounds,
+                steals=excluded.steals,blocks=excluded.blocks,turnovers=excluded.turnovers,
+                personal_fouls=excluded.personal_fouls,plus_minus=excluded.plus_minus,
+                source=excluded.source,source_url=excluded.source_url,imported_at=now()`;
+          }
+        }
 
         const picks = await tx`select id,player_id,player_team,opponent_team,market,line,selection,commence_time from season_player_picks where season=${season} and result is null and commence_time < now()`;
+        const seasonPickUpdates: { id: string; actual_value: number | null; result: string }[] = [];
         for (const pick of picks) {
           const row = rows.filter(item => item.playerId === pick.player_id && normalize(item.team) === normalize(pick.player_team) && normalize(item.opponent) === normalize(pick.opponent_team) && Math.abs(item.gameDate.getTime()-new Date(pick.commence_time).getTime()) <= 12*60*60*1000).sort((a,b) => Math.abs(a.gameDate.getTime()-new Date(pick.commence_time).getTime()) - Math.abs(b.gameDate.getTime()-new Date(pick.commence_time).getTime()))[0];
           if (!row) continue;
           const actual = actualFor(pick.market, row);
           const result = grade(pick.selection, Number(pick.line), actual);
-          const updated = await tx`update season_player_picks set actual_value=${actual ?? null},result=${result},graded_at=now() where id=${pick.id} and result is null returning id`;
-          seasonPicksGraded += updated.length;
+          seasonPickUpdates.push({ id: pick.id, actual_value: actual ?? null, result });
+        }
+        if (seasonPickUpdates.length) {
+          for (const update of seasonPickUpdates) {
+            const updated = await tx`
+              update season_player_picks
+              set actual_value=${update.actual_value},result=${update.result},graded_at=now()
+              where id=${update.id} and result is null returning id
+            `;
+            if (updated.length) {
+              if (update.result === 'void') seasonPicksVoided++;
+              else seasonPicksGraded++;
+            }
+          }
+        }
+
+        const ticketLegsToGrade = await tx`
+          select leg.id, leg.player_name, leg.player_team, leg.opponent_team,
+            leg.market, leg.line, leg.selection, leg.commence_time, leg.actual_value, leg.result
+          from player_prop_ticket_legs leg
+          inner join player_prop_tickets ticket on ticket.id = leg.ticket_id
+          where ticket.source in ('manual', 'personal')
+            and leg.commence_time < now()
+        `;
+        const commenceTimes = ticketLegsToGrade
+          .map((leg: any) => leg.commence_time ? new Date(leg.commence_time).getTime() : Number.NaN)
+          .filter(Number.isFinite);
+        const storedPlayerRows = commenceTimes.length
+          ? await tx`
+              select event_id, game_date, player_name, team, opponent, played,
+                points, rebounds, assists, threes
+              from player_game_stats
+              where game_date >= ${new Date(Math.min(...commenceTimes) - 12 * 60 * 60 * 1000)}
+                and game_date <= ${new Date(Math.max(...commenceTimes) + 12 * 60 * 60 * 1000)}
+            `
+          : [];
+
+        const personalTicketUpdates: { id: string; actual_value: number | null; result: string }[] = [];
+        for (const leg of ticketLegsToGrade) {
+          const commenceTime = leg.commence_time ? new Date(leg.commence_time).getTime() : Number.NaN;
+          if (!Number.isFinite(commenceTime)) continue;
+          const playerTeam = normalize(leg.player_team);
+          const opponentTeam = normalize(leg.opponent_team);
+          const row = storedPlayerRows
+            .filter(item => normalize(item.player_name) === normalize(leg.player_name)
+              && (!hasKnownTeam(leg.player_team) || normalize(item.team) === playerTeam)
+              && (!hasKnownTeam(leg.opponent_team) || normalize(item.opponent) === opponentTeam)
+              && Math.abs(new Date(item.game_date).getTime() - commenceTime) <= 12 * 60 * 60 * 1000)
+            .sort((a, b) => Math.abs(new Date(a.game_date).getTime() - commenceTime)
+              - Math.abs(new Date(b.game_date).getTime() - commenceTime))[0];
+          if (!row) continue;
+
+          const actual = actualFor(leg.market, row);
+          const result = grade(leg.selection, Number(leg.line), actual);
+          const actualMatches = actual === undefined
+            ? leg.actual_value === null
+            : Number(leg.actual_value) === actual;
+          if (leg.result === result && actualMatches) continue;
+          personalTicketUpdates.push({ id: leg.id, actual_value: actual ?? null, result });
+        }
+        if (personalTicketUpdates.length) {
+          for (const update of personalTicketUpdates) {
+            const updated = await tx`
+              update player_prop_ticket_legs
+              set actual_value=${update.actual_value},result=${update.result},graded_at=now()
+              where id=${update.id} returning id
+            `;
+            if (updated.length) {
+              if (update.result === 'void') personalTicketLegsVoided++;
+              else personalTicketLegsGraded++;
+            }
+          }
         }
       });
     } finally { await sql.end({ timeout: 5 }); }
-    return NextResponse.json({ success: true, dates, games: events.size, rows: rows.length, seasonPicksGraded });
+    return NextResponse.json({
+      success: true,
+      dates,
+      games: events.size,
+      rows: rows.length,
+      seasonPicksGraded,
+      seasonPicksVoided,
+      personalTicketLegsGraded,
+      personalTicketLegsVoided,
+      message: rows.length ? undefined : 'Nenhum boxscore novo; bilhetes pendentes foram conferidos com os dados já salvos.',
+    });
   } catch (error) {
     console.error('[sync-season-player-stats]', error);
     return NextResponse.json({ success: false, error: error instanceof Error ? error.message : 'Falha ao sincronizar resultados' }, { status: 500 });

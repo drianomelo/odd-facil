@@ -1,41 +1,214 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { desc, eq } from 'drizzle-orm';
+import { and, desc, eq, gte, inArray, lte } from 'drizzle-orm';
+import { z } from 'zod';
 import { db } from '@/lib/db';
-import { playerPropTicketLegs, playerPropTickets } from '@/lib/db/schema';
+import { playerGameStats, playerPropTicketLegs, playerPropTickets } from '@/lib/db/schema';
+import { BETBY_PLAYER_PROP_MARKETS } from '@/lib/analysis/player-props';
 
 export const dynamic = 'force-dynamic';
 
+const legSchema = z.object({
+  event_id: z.string().trim().min(1).max(100),
+  commence_time: z.string().datetime({ offset: true }),
+  player_name: z.string().trim().min(1).max(100),
+  player_team: z.string().trim().min(1).max(100),
+  opponent_team: z.string().trim().min(1).max(100),
+  market: z.enum(BETBY_PLAYER_PROP_MARKETS),
+  line: z.number().finite(),
+  selection: z.enum(['Over', 'Under']),
+  decimal_odds: z.number().finite().gt(1).max(100000).optional(),
+});
+
+const ticketSchema = z.object({
+  label: z.string().trim().max(100).optional(),
+  bookmaker: z.string().trim().min(1).max(100),
+  stake_amount: z.number().finite().gt(0).max(1000000),
+  combined_decimal_odds: z.number().finite().gt(1).max(100000).optional(),
+  potential_return: z.number().finite().min(0).max(1000000000).optional(),
+  legs: z.array(legSchema).min(1).max(20),
+});
+
+function decimalToAmerican(odds: number): number {
+  return odds >= 2
+    ? Math.round((odds - 1) * 100)
+    : -Math.round(100 / (odds - 1));
+}
+
+function americanToDecimal(odds: number): number {
+  return odds > 0 ? 1 + odds / 100 : 1 + 100 / -odds;
+}
+
+type TicketLeg = typeof playerPropTicketLegs.$inferSelect;
+
+function normalizedName(value: string | null | undefined) {
+  return String(value ?? '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '')
+    .replace(/(?:iii|ii|iv|jr|sr|v)$/, '');
+}
+
+function hasKnownTeam(value: string | null | undefined) {
+  const team = normalizedName(value);
+  return team !== '' && team !== 'timenaoinformado' && team !== 'adversarionaoinformado';
+}
+
+function resolveLegacyTeams<T extends TicketLeg>(legs: T[], stats: typeof playerGameStats.$inferSelect[]) {
+  return legs.map(leg => {
+    if ((hasKnownTeam(leg.player_team) && hasKnownTeam(leg.opponent_team)) || !leg.commence_time) return leg;
+
+    const commenceTime = new Date(leg.commence_time).getTime();
+    const playerKey = normalizedName(leg.player_name);
+    const candidates = stats
+      .filter(row => normalizedName(row.player_name) === playerKey)
+      .map(row => ({ row, distance: Math.abs(new Date(row.game_date).getTime() - commenceTime) }))
+      .filter(candidate => candidate.row.event_id === leg.event_id || candidate.distance <= 12 * 60 * 60 * 1000)
+      .sort((a, b) => {
+        const aExactEvent = a.row.event_id === leg.event_id ? 0 : 1;
+        const bExactEvent = b.row.event_id === leg.event_id ? 0 : 1;
+        return aExactEvent - bExactEvent || a.distance - b.distance;
+      });
+    const match = candidates[0]?.row;
+    if (!match) return leg;
+
+    return {
+      ...leg,
+      player_team: hasKnownTeam(leg.player_team) ? leg.player_team : match.team,
+      opponent_team: hasKnownTeam(leg.opponent_team) ? leg.opponent_team : match.opponent,
+    };
+  });
+}
+
+function ticketOutcome(legs: TicketLeg[]) {
+  if (!legs.length || legs.some(leg => leg.result === null || leg.result === 'pending')) return 'pending';
+  if (legs.some(leg => leg.result === 'lost')) return 'lost';
+  if (legs.every(leg => leg.result === 'void')) return 'void';
+  if (legs.every(leg => leg.result === 'push' || leg.result === 'void')) return 'push';
+  return 'won';
+}
+
+function actualReturn(ticket: typeof playerPropTickets.$inferSelect, legs: TicketLeg[], outcome: string) {
+  if (outcome === 'pending') return null;
+  const stake = Number(ticket.stake_amount);
+  if (outcome === 'lost') return 0;
+  if (outcome === 'void' || !legs.some(leg => leg.result === 'won')) return stake;
+  if (legs.every(leg => leg.result === 'won') && ticket.potential_return !== null) {
+    return Number(ticket.potential_return);
+  }
+  const winningLegs = legs.filter(leg => leg.result === 'won');
+  if (winningLegs.some(leg => leg.american_odds === null)) return null;
+  return stake * winningLegs.reduce((total, leg) => total * americanToDecimal(leg.american_odds!), 1);
+}
+
 export async function GET() {
   try {
-    const tickets = await db.select().from(playerPropTickets).orderBy(desc(playerPropTickets.created_at));
+    const tickets = await db.select().from(playerPropTickets)
+      .where(inArray(playerPropTickets.source, ['manual', 'personal']))
+      .orderBy(desc(playerPropTickets.created_at));
     const legs = await db.select().from(playerPropTicketLegs);
-    return NextResponse.json({ tickets: tickets.map(ticket => ({ ...ticket, legs: legs.filter(leg => leg.ticket_id === ticket.id) })) });
-  } catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : 'Falha ao carregar bilhetes' }, { status: 500 }); }
+    const ticketLegs = tickets.flatMap(ticket => legs.filter(leg => leg.ticket_id === ticket.id));
+    const unresolvedLegs = ticketLegs.filter(leg =>
+      (!hasKnownTeam(leg.player_team) || !hasKnownTeam(leg.opponent_team)) && leg.commence_time,
+    );
+    const stats = unresolvedLegs.length
+      ? await db.select().from(playerGameStats).where(and(
+          gte(playerGameStats.game_date, new Date(Math.min(...unresolvedLegs.map(leg => new Date(leg.commence_time!).getTime())) - 12 * 60 * 60 * 1000)),
+          lte(playerGameStats.game_date, new Date(Math.max(...unresolvedLegs.map(leg => new Date(leg.commence_time!).getTime())) + 12 * 60 * 60 * 1000)),
+        ))
+      : [];
+    return NextResponse.json({
+      tickets: tickets.map(ticket => {
+        const ticketLegs = legs
+          .filter(leg => leg.ticket_id === ticket.id)
+          .sort((a, b) => a.position - b.position);
+        const resolvedLegs = resolveLegacyTeams(ticketLegs, stats);
+        const outcome = ticketOutcome(ticketLegs);
+        return {
+          ...ticket,
+          legs: resolvedLegs,
+          outcome,
+          calculated_return: actualReturn(ticket, ticketLegs, outcome),
+        };
+      }),
+    });
+  } catch (error) {
+    return NextResponse.json({ error: error instanceof Error ? error.message : 'Falha ao carregar bilhetes.' }, { status: 500 });
+  }
 }
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
-    const legs = Array.isArray(body.legs) ? body.legs : [];
-    if (!legs.length || legs.length > 20) return NextResponse.json({ error: 'Informe de 1 a 20 seleções.' }, { status: 400 });
-    for (const leg of legs) if (!leg.player_name || !leg.market || !leg.event_id || !Number.isFinite(Number(leg.line)) || !['Over','Under'].includes(leg.selection)) return NextResponse.json({ error: 'Revise os campos de cada seleção.' }, { status: 400 });
-    const odds = legs.map((leg: any) => Number(leg.decimal_odds)).filter((n: number) => n > 1);
-    const combined = odds.length === legs.length ? odds.reduce((a: number,b: number) => a*b, 1) : null;
-    const result = await db.transaction(async tx => {
-      const [ticket] = await tx.insert(playerPropTickets).values({ kind: legs.length > 1 ? 'parlay' : 'single', label: String(body.label || 'Bilhete manual').slice(0,100), bookmaker: String(body.bookmaker || 'Manual').slice(0,100), stake_amount: String(Math.max(0, Number(body.stake_amount) || 0)), combined_decimal_odds: combined?.toFixed(4) ?? null, potential_return: combined ? (combined * Math.max(0, Number(body.stake_amount) || 0)).toFixed(2) : null }).returning();
-      const inserted = await tx.insert(playerPropTicketLegs).values(legs.map((leg: any, position: number) => ({ ticket_id: ticket.id, position, event_id: String(leg.event_id), commence_time: leg.commence_time ? new Date(leg.commence_time) : null, opponent_team: leg.opponent_team || null, player_name: String(leg.player_name), player_team: leg.player_team || null, market: String(leg.market), line: String(leg.line), selection: String(leg.selection), american_odds: Number.isInteger(Number(leg.american_odds)) ? Number(leg.american_odds) : null, bookmaker: String(leg.bookmaker || body.bookmaker || 'Manual'), bookmaker_key: leg.bookmaker_key || null })) ).returning();
-      return { ...ticket, legs: inserted };
+    const parsed = ticketSchema.safeParse(await request.json());
+    if (!parsed.success) {
+      return NextResponse.json({ error: 'Confira jogo, jogador, mercado, linha e valor do bilhete.' }, { status: 400 });
+    }
+
+    const input = parsed.data;
+    const decimalLegOdds = input.legs.map(leg => leg.decimal_odds);
+    const productOdds = decimalLegOdds.every((odds): odds is number => odds !== undefined)
+      ? decimalLegOdds.reduce((total, odds) => total * odds, 1)
+      : undefined;
+    const combinedOdds = input.combined_decimal_odds ?? productOdds;
+    const potentialReturn = input.potential_return !== undefined
+      ? input.potential_return.toFixed(2)
+      : combinedOdds !== undefined
+        ? (input.stake_amount * combinedOdds).toFixed(2)
+        : null;
+
+    const created = await db.transaction(async tx => {
+      const [ticket] = await tx.insert(playerPropTickets).values({
+        source: 'manual',
+        kind: input.legs.length > 1 ? 'parlay' : 'single',
+        label: input.label || `Bilhete · ${input.legs.length} ${input.legs.length === 1 ? 'seleção' : 'seleções'}`,
+        bookmaker: input.bookmaker,
+        combined_decimal_odds: combinedOdds?.toFixed(4) ?? null,
+        combined_american_odds: combinedOdds === undefined
+          ? null
+          : decimalToAmerican(combinedOdds),
+        stake_amount: input.stake_amount.toFixed(2),
+        potential_return: potentialReturn,
+      }).returning();
+
+      const insertedLegs = await tx.insert(playerPropTicketLegs).values(input.legs.map((leg, position) => ({
+        ticket_id: ticket.id,
+        position: position + 1,
+        event_id: leg.event_id,
+        commence_time: new Date(leg.commence_time),
+        opponent_team: leg.opponent_team,
+        player_name: leg.player_name,
+        player_team: leg.player_team,
+        market: leg.market,
+        line: String(leg.line),
+        selection: leg.selection,
+        american_odds: leg.decimal_odds === undefined ? null : decimalToAmerican(leg.decimal_odds),
+        bookmaker: input.bookmaker,
+      }))).returning();
+
+      return { ...ticket, legs: insertedLegs };
     });
-    return NextResponse.json({ ticket: result }, { status: 201 });
-  } catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : 'Falha ao salvar bilhete' }, { status: 500 }); }
+
+    return NextResponse.json({ ticket: created }, { status: 201 });
+  } catch (error) {
+    return NextResponse.json({ error: error instanceof Error ? error.message : 'Falha ao salvar o bilhete.' }, { status: 500 });
+  }
 }
 
 export async function PATCH(request: NextRequest) {
   try {
-    const { legId, result } = await request.json();
-    if (!legId || !['won','lost','push','void','pending'].includes(result)) return NextResponse.json({ error: 'Resultado inválido.' }, { status: 400 });
-    const [leg] = await db.update(playerPropTicketLegs).set({ result, graded_at: result === 'pending' ? null : new Date() }).where(eq(playerPropTicketLegs.id, legId)).returning();
+    const body = await request.json();
+    const legId = z.string().uuid().safeParse(body.legId);
+    const result = z.enum(['won', 'lost', 'push', 'void', 'pending']).safeParse(body.result);
+    if (!legId.success || !result.success) {
+      return NextResponse.json({ error: 'Resultado inválido.' }, { status: 400 });
+    }
+    const [leg] = await db.update(playerPropTicketLegs)
+      .set({ result: result.data, graded_at: result.data === 'pending' ? null : new Date() })
+      .where(eq(playerPropTicketLegs.id, legId.data))
+      .returning();
     if (!leg) return NextResponse.json({ error: 'Seleção não encontrada.' }, { status: 404 });
     return NextResponse.json({ leg });
-  } catch (error) { return NextResponse.json({ error: error instanceof Error ? error.message : 'Falha ao atualizar resultado' }, { status: 500 }); }
+  } catch (error) {
+    return NextResponse.json({ error: error instanceof Error ? error.message : 'Falha ao atualizar resultado.' }, { status: 500 });
+  }
 }

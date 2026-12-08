@@ -213,10 +213,6 @@ async function main() {
   }
 
   const events = [...eventsById.values()].sort((a, b) => new Date(a.date) - new Date(b.date));
-  if (!events.length) {
-    console.log(`Nenhum jogo final encontrado entre ${from} e ${to}. Nenhum dado foi alterado.`);
-    return;
-  }
 
   const playerRows = [];
   const summaryConcurrency = 4;
@@ -231,6 +227,8 @@ async function main() {
   const sql = postgres(process.env.DATABASE_URL, { max: 1, connect_timeout: 10, prepare: false });
   let seasonPicksGraded = 0;
   let seasonPicksVoided = 0;
+  let personalTicketLegsGraded = 0;
+  let personalTicketLegsVoided = 0;
   try {
     await sql.begin(async transaction => {
       for (const row of playerRows) {
@@ -308,6 +306,57 @@ async function main() {
         }
       }
 
+      const ticketLegsToGrade = await transaction`
+        select leg.id, leg.player_name, leg.player_team, leg.opponent_team,
+          leg.market, leg.line, leg.selection, leg.commence_time, leg.actual_value, leg.result
+        from player_prop_ticket_legs leg
+        inner join player_prop_tickets ticket on ticket.id = leg.ticket_id
+        where ticket.source in ('manual', 'personal')
+          and leg.commence_time < now()
+      `;
+      const commenceTimes = ticketLegsToGrade
+        .map(leg => leg.commence_time ? new Date(leg.commence_time).getTime() : Number.NaN)
+        .filter(Number.isFinite);
+      const storedPlayerRows = commenceTimes.length
+        ? await transaction`
+            select event_id, game_date, player_name, team, opponent, played,
+              points, rebounds, assists, threes
+            from player_game_stats
+            where game_date >= ${new Date(Math.min(...commenceTimes) - 12 * 60 * 60 * 1000)}
+              and game_date <= ${new Date(Math.max(...commenceTimes) + 12 * 60 * 60 * 1000)}
+          `
+        : [];
+
+      for (const leg of ticketLegsToGrade) {
+        const commenceTime = leg.commence_time ? new Date(leg.commence_time).getTime() : Number.NaN;
+        if (!Number.isFinite(commenceTime)) continue;
+        const matchingRow = storedPlayerRows
+          .filter(row => normalize(row.player_name) === normalize(leg.player_name)
+            && (!leg.player_team || normalize(row.team) === normalize(leg.player_team))
+            && (!leg.opponent_team || normalize(row.opponent) === normalize(leg.opponent_team))
+            && Math.abs(new Date(row.game_date).getTime() - commenceTime) <= 12 * 60 * 60 * 1000)
+          .sort((a, b) => Math.abs(new Date(a.game_date).getTime() - commenceTime)
+            - Math.abs(new Date(b.game_date).getTime() - commenceTime))[0];
+        if (!matchingRow) continue;
+
+        const actual = seasonPickActual(leg.market, matchingRow);
+        const result = gradeSeasonPick(leg.selection, Number(leg.line), actual);
+        const actualMatches = actual === undefined
+          ? leg.actual_value === null
+          : Number(leg.actual_value) === actual;
+        if (leg.result === result && actualMatches) continue;
+        const updated = await transaction`
+          update player_prop_ticket_legs
+          set actual_value = ${actual ?? null}, result = ${result}, graded_at = now()
+          where id = ${leg.id}
+          returning id
+        `;
+        if (updated.length) {
+          if (result === 'void') personalTicketLegsVoided++;
+          else personalTicketLegsGraded++;
+        }
+      }
+
     });
   } finally {
     await sql.end({ timeout: 5 });
@@ -318,6 +367,7 @@ async function main() {
   console.log(`Jogos finais importados/atualizados: ${events.length}`);
   console.log(`Linhas de atletas importadas/atualizadas: ${playerRows.length}`);
   console.log(`Previsões da temporada apuradas: ${seasonPicksGraded} (${seasonPicksVoided} anuladas por DNP)`);
+  console.log(`Seleções de bilhetes pessoais apuradas: ${personalTicketLegsGraded} (${personalTicketLegsVoided} anuladas por DNP)`);
   console.log('Fonte: placares e boxscores públicos da ESPN; nenhuma chave paga é usada.');
 }
 

@@ -198,6 +198,7 @@ const nbaPlayerIds: Record<string, string> = {
   "darius acuff jr": "espn:5142620",
   "deandre hunter": "espn:4065732",
   "keegan murray": "espn:4594327",
+  "kris murray": "1631200",
   "precious achiuwa": "espn:4431679",
   "deaaron fox": "espn:4066259",
   "devin vassell": "espn:4395630",
@@ -229,12 +230,14 @@ function normalizePlayerName(name: string): string {
 
 export function PlayerAvatar({
   name,
+  playerId: knownPlayerId,
   size = "md",
 }: {
   name: string;
+  playerId?: string;
   size?: "sm" | "md" | "lg";
 }) {
-  const playerId = nbaPlayerIds[normalizePlayerName(name)];
+  const playerId = knownPlayerId || nbaPlayerIds[normalizePlayerName(name)];
   const headshotUrl = playerId?.startsWith("espn:")
     ? `https://a.espncdn.com/i/headshots/nba/players/full/${playerId.slice(5)}.png`
     : playerId
@@ -255,6 +258,7 @@ export function PlayerAvatar({
       aria-hidden="true"
       className={`relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full border border-court-border bg-[#163875] font-semibold text-white ${sizeClass}`}
     >
+      <span className="relative z-0">{initials}</span>
       {headshotUrl && (
         <img
           src={headshotUrl}
