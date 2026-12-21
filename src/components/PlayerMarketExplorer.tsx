@@ -708,7 +708,7 @@ export function PlayerMarketExplorer() {
                   style={{ zIndex: index + 1 }}
                 >
                   <img
-                    src={`https://cdn.nba.com/headshots/nba/latest/260x190/${player.id}.png`}
+                    src={`/api/player-avatar?source=nba&id=${player.id}`}
                     alt={player.name}
                     loading="lazy"
                     decoding="async"

@@ -237,12 +237,14 @@ export function PlayerAvatar({
   playerId?: string;
   size?: "sm" | "md" | "lg";
 }) {
-  const playerId = knownPlayerId || nbaPlayerIds[normalizePlayerName(name)];
-  const headshotUrl = playerId?.startsWith("espn:")
-    ? `https://a.espncdn.com/i/headshots/nba/players/full/${playerId.slice(5)}.png`
-    : playerId
-      ? `https://cdn.nba.com/headshots/nba/latest/260x190/${playerId}.png`
-      : undefined;
+  const mappedId = nbaPlayerIds[normalizePlayerName(name)];
+  // Season records use ESPN athlete IDs. NBA and ESPN IDs are different.
+  const sources: string[] = [];
+  if (mappedId?.startsWith("espn:")) sources.push(`/api/player-avatar?source=espn&id=${mappedId.slice(5)}`);
+  else if (mappedId && /^\d+$/.test(mappedId)) sources.push(`/api/player-avatar?source=nba&id=${mappedId}`);
+  if (knownPlayerId && /^\d+$/.test(knownPlayerId)) sources.push(`/api/player-avatar?source=espn&id=${knownPlayerId}`);
+  else if (knownPlayerId?.startsWith("espn:") && /^\d+$/.test(knownPlayerId.slice(5))) sources.push(`/api/player-avatar?source=espn&id=${knownPlayerId.slice(5)}`);
+  const headshots = Array.from(new Set(sources));
   const initials = name
     .trim()
     .split(/\s+/)
@@ -259,15 +261,21 @@ export function PlayerAvatar({
       className={`relative inline-flex shrink-0 items-center justify-center overflow-hidden rounded-full border border-court-border bg-[#163875] font-semibold text-white ${sizeClass}`}
     >
       <span className="relative z-0">{initials}</span>
-      {headshotUrl && (
+      {headshots.length > 0 && (
         <img
-          src={headshotUrl}
+          key={headshots.join("|")}
+          src={headshots[0]}
           alt=""
           loading="lazy"
           decoding="async"
           className="absolute inset-0 h-full w-full object-cover object-top"
           onError={(event) => {
-            event.currentTarget.style.display = "none";
+            const image = event.currentTarget;
+            const next = Number(image.dataset.sourceIndex || 0) + 1;
+            if (next < headshots.length) {
+              image.dataset.sourceIndex = String(next);
+              image.src = headshots[next];
+            } else image.style.display = "none";
           }}
         />
       )}
