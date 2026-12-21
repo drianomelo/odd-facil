@@ -150,6 +150,8 @@ type SeasonResponse = {
 const MIN_AVERAGE_MINUTES = 20;
 const MAX_ROTATION_PLAYERS_PER_TEAM = 7;
 const MIN_HIGHLIGHT_OVER_DECIMAL_ODDS = 1.6;
+const MAIN_MIN_ODDS = 1.2;
+const MAIN_MAX_ODDS = 1.3;
 
 function normalize(value: string) {
   return value
@@ -254,6 +256,27 @@ export function PlayerMarketExplorer() {
   const [marketError, setMarketError] = useState("");
   const [marketRefreshKey, setMarketRefreshKey] = useState(0);
   const [candidateId, setCandidateId] = useState("");
+  const [syncing, setSyncing] = useState(false);
+  const [syncMessage, setSyncMessage] = useState("");
+
+  async function syncRecentGames() {
+    if (syncing) return;
+    setSyncing(true);
+    setSyncMessage("");
+    try {
+      const response = await fetch("/api/cron/sync-season-player-stats", {
+        method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
+      });
+      const result = await response.json();
+      if (!response.ok || !result.success) throw new Error(result.error || "Falha na sincronização.");
+      setSeasonRefreshKey((key) => key + 1);
+      setMarketData(null);
+      setMarketRefreshKey((key) => key + 1);
+      setSyncMessage(`${result.games} jogos finalizados e ${result.rows} registros de atletas atualizados.`);
+    } catch (error) {
+      setSyncMessage(error instanceof Error ? error.message : "Falha na sincronização.");
+    } finally { setSyncing(false); }
+  }
 
   useEffect(() => {
     let active = true;
@@ -480,14 +503,12 @@ export function PlayerMarketExplorer() {
         player.logs.length < 10 ||
         formatAppDate(marketLine.commenceTime, "yyyy-MM-dd") !== today
       ) return [];
-      // Require every quoted Over price to clear the floor. This avoids a
-      // single outlier making an otherwise unrealistic line look eligible.
-      const minimumOverPrice = minimumOverDecimalPrice(marketLine);
-      if (
-        minimumOverPrice === null ||
-        minimumOverPrice < MIN_HIGHLIGHT_OVER_DECIMAL_ODDS
-      )
-        return [];
+      const quote = marketLine.quotes
+        .filter((item) => item.side === "Over" && item.price !== 0)
+        .map((item) => ({ ...item, decimal: decimalPrice(item.price) }))
+        .filter((item) => item.decimal >= MAIN_MIN_ODDS && item.decimal <= MAIN_MAX_ODDS)
+        .sort((a, b) => b.decimal - a.decimal)[0];
+      if (!quote) return [];
       // Only compare today's game with ten games from the current season.
       if (
         normalizeTeam(player.team) !== normalizeTeam(marketLine.homeTeam) &&
@@ -497,10 +518,10 @@ export function PlayerMarketExplorer() {
       const sample = player.logs.slice(0, 10);
       const values = sample.map(marketOption.stat);
       const hits = values.filter((value) => value > marketLine.line).length;
-      if (sample.length !== 10 || hits < 9) return [];
+      if (sample.length !== 10 || hits !== 10) return [];
       const average =
         values.reduce((sum, value) => sum + value, 0) / sample.length;
-      return [{ player, marketLine, hits, sample: sample.length, average }];
+      return [{ player, marketLine, hits, sample: sample.length, average, quote }];
     });
 
     // PropLine can return slightly different main lines across books. Keep one
@@ -809,15 +830,20 @@ export function PlayerMarketExplorer() {
                     id="perfect-lines-title"
                     className="text-xl font-bold text-white sm:text-2xl"
                   >
-                    Mercados com 90% ou mais nos últimos 10 jogos
+                    Mercados com 100% nos últimos 10 jogos
                   </h2>
                   <p className="mt-1 max-w-3xl text-sm leading-5 text-white/55">
                     Jogos de hoje · até sete atletas por time com média de 20
                     minutos ou mais · linhas de Mais de comparadas com dez jogos
-                    desta temporada.
+                    desta temporada. Odds decimais entre 1,20 e 1,30.
                   </p>
                 </div>
                 <div className="flex items-center gap-3">
+                  <button type="button" disabled={syncing} onClick={syncRecentGames}
+                    className="inline-flex items-center gap-2 rounded-lg bg-[#00D084] px-3 py-2 text-xs font-bold text-[#07110D] disabled:opacity-60">
+                    <RefreshCw size={15} className={syncing ? "animate-spin" : ""} />
+                    {syncing ? "Sincronizando…" : "Atualizar jogos de ontem e hoje"}
+                  </button>
                   {marketLoading && (
                     <span className="text-xs text-white/45">
                       Buscando linhas atuais…
@@ -842,6 +868,7 @@ export function PlayerMarketExplorer() {
                   )}
                 </div>
               </div>
+              {syncMessage && <p role="status" className="mb-3 text-sm text-white/70">{syncMessage}</p>}
               {marketError && (
                 <p
                   role="status"
@@ -873,7 +900,7 @@ export function PlayerMarketExplorer() {
                         : item.marketLine.homeTeam;
                     return (
                       <button
-                        key={marketLineKey(item.marketLine)}
+                        key={`${item.player.playerId}:${marketLineKey(item.marketLine)}`}
                         type="button"
                         onClick={() =>
                           openPlayerAnalysis(
@@ -906,6 +933,9 @@ export function PlayerMarketExplorer() {
                             <span className="text-[#00D084]">
                               {item.marketLine.line}
                             </span>
+                          </p>
+                          <p className="mt-1 text-xs text-[#8FF0C5]">
+                            Odd {item.quote.decimal.toFixed(2).replace(".", ",")} · {item.quote.bookmaker}
                           </p>
                         </div>
                         <div className="mt-3 grid grid-cols-3 gap-1.5">
@@ -951,7 +981,7 @@ export function PlayerMarketExplorer() {
                     {marketData?.message ||
                       (marketError
                         ? "Tente atualizar para consultar novamente."
-                        : `Ainda não há linhas de jogos de hoje com pelo menos 9 acertos nos últimos 10 jogos da temporada ${season}.`)}
+                        : `Ainda não há linhas de hoje com 10 acertos nos últimos 10 jogos e odds entre 1,20 e 1,30 na temporada ${season}.`)}
                   </div>
                 )
               )}

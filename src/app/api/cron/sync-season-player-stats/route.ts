@@ -144,10 +144,24 @@ export async function GET(request: NextRequest) {
   if (!secret || request.headers.get('authorization') !== `Bearer ${secret}`) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
+  return syncPlayerStats([-3, -2, -1, 0]);
+}
+
+export async function POST(request: NextRequest) {
+  const origin = request.headers.get('origin');
+  let sameOrigin = false;
+  try { sameOrigin = !!origin && new URL(origin).host === request.headers.get('host'); } catch {}
+  if (!sameOrigin || request.headers.get('sec-fetch-site') === 'cross-site' || !request.headers.get('content-type')?.includes('application/json')) {
+    return NextResponse.json({ error: 'Origem inválida' }, { status: 403 });
+  }
+  return syncPlayerStats([-1, 0]);
+}
+
+async function syncPlayerStats(offsets: number[]) {
   if (!process.env.DATABASE_URL) return NextResponse.json({ error: 'DATABASE_URL não configurada' }, { status: 500 });
 
   const seasonStart = process.env.NBA_REGULAR_SEASON_START || '2026-10-20';
-  const dates = [-3, -2, -1, 0].map(appDate).filter(date => date >= seasonStart);
+  const dates = offsets.map(appDate).filter(date => date >= seasonStart);
   const seasonYear = Number(seasonStart.slice(0, 4));
   const season = `${seasonYear}-${String(seasonYear + 1).slice(-2)}`;
   try {
