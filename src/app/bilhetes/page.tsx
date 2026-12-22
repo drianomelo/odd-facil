@@ -64,7 +64,6 @@ type SavedLeg = Omit<DraftLeg, "commence_time" | "player_team" | "opponent_team"
 
 type GameOption = Game & { historical?: boolean };
 type PlayerCategory = "favorite" | "attention" | "stop";
-type PlayerFilter = "all" | PlayerCategory;
 
 type SavedTicket = {
   id: string;
@@ -322,7 +321,7 @@ export default function BilhetesPage() {
   const [error, setError] = useState("");
   const [editingTicketId, setEditingTicketId] = useState<string | null>(null);
   const [editingDraftIndex, setEditingDraftIndex] = useState<number | null>(null);
-  const [playerFilter, setPlayerFilter] = useState<PlayerFilter>("all");
+  const [playerFilter, setPlayerFilter] = useState<PlayerCategory>("favorite");
   const [analyticsTab, setAnalyticsTab] = useState<"tickets" | "players">("tickets");
   const [selectedPlayerKey, setSelectedPlayerKey] = useState<string | null>(null);
   const playerDialogRef = useRef<HTMLDialogElement>(null);
@@ -538,14 +537,16 @@ export default function BilhetesPage() {
   }, [tickets]);
 
   const playerFilterCounts = useMemo(() => ({
-    all: playerStats.length,
     favorite: playerStats.filter(player => player.category === "favorite").length,
     attention: playerStats.filter(player => player.category === "attention").length,
     stop: playerStats.filter(player => player.category === "stop").length,
   }), [playerStats]);
-  const visiblePlayerStats = playerFilter === "all"
-    ? playerStats
-    : playerStats.filter(player => player.category === playerFilter);
+  const visiblePlayerStats = playerStats.filter(player => player.category === playerFilter);
+
+  function selectAnalyticsTab(tab: "tickets" | "players") {
+    if (tab === "players" && analyticsTab !== tab) setPlayerFilter("favorite");
+    setAnalyticsTab(tab);
+  }
   const selectedPlayer = selectedPlayerKey
     ? playerStats.find(player => normalize(player.player) === selectedPlayerKey) || null
     : null;
@@ -801,12 +802,12 @@ export default function BilhetesPage() {
                   aria-selected={active}
                   aria-controls={`analytics-panel-${tab.id}`}
                   tabIndex={active ? 0 : -1}
-                  onClick={() => setAnalyticsTab(tab.id)}
+                  onClick={() => selectAnalyticsTab(tab.id)}
                   onKeyDown={event => {
                     if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
                     event.preventDefault();
                     const next = analyticsTab === "tickets" ? "players" : "tickets";
-                    setAnalyticsTab(next);
+                    selectAnalyticsTab(next);
                     requestAnimationFrame(() => document.getElementById(`analytics-tab-${next}`)?.focus());
                   }}
                   className={`inline-flex h-10 items-center gap-2 rounded-lg px-3 text-xs font-bold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8CCBEE] sm:px-4 ${active ? "bg-[#00519F]/35 text-[#8CCBEE] shadow-sm" : "text-white/50 hover:bg-white/5 hover:text-white/80"}`}
@@ -896,7 +897,9 @@ export default function BilhetesPage() {
               const count = playerFilterCounts[item.key];
               const share = playerStats.length ? count / playerStats.length * 100 : 0;
               return (
-                <article key={item.key} className="rounded-xl border border-white/10 bg-[#111416] px-4 py-3">
+                <button key={item.key} type="button" onClick={() => setPlayerFilter(item.key)}
+                  aria-pressed={playerFilter === item.key}
+                  className={`rounded-xl border px-4 py-3 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8CCBEE] ${playerFilter === item.key ? "border-[#58A9E3]/50 bg-[#00519F]/20" : "border-white/10 bg-[#111416] hover:border-white/30"}`}>
                   <div className="flex items-center justify-between gap-3">
                     <div>
                       <p className={`text-xs font-bold ${item.text}`}>{item.label}</p>
@@ -907,24 +910,9 @@ export default function BilhetesPage() {
                   <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/8" aria-hidden="true">
                     <div className={`h-full rounded-full ${item.bar}`} style={{ width: `${share}%` }} />
                   </div>
-                </article>
+                </button>
               );
             })}
-          </div>
-
-          <div className="flex flex-wrap gap-2" role="group" aria-label="Filtrar jogadores pelo retrospecto">
-            {([
-              { key: "all", label: "Todos" },
-              { key: "favorite", label: "Favoritos" },
-              { key: "attention", label: "Atenção" },
-              { key: "stop", label: "Pare" },
-            ] as const).map(item => (
-              <button key={item.key} type="button" onClick={() => setPlayerFilter(item.key)}
-                aria-pressed={playerFilter === item.key}
-                className={`inline-flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-semibold transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#8CCBEE] ${playerFilter === item.key ? "border-[#58A9E3]/50 bg-[#00519F]/20 text-[#8CCBEE]" : "border-white/10 bg-[#111416] text-white/55 hover:text-white"}`}>
-                {item.label}<span className="font-mono tabular-nums text-white/45">{playerFilterCounts[item.key]}</span>
-              </button>
-            ))}
           </div>
 
           {visiblePlayerStats.length ? (
