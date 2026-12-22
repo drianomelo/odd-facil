@@ -192,6 +192,16 @@ function decimalPrice(price: number) {
   return price > 0 ? 1 + price / 100 : 1 + 100 / -price;
 }
 
+function is99PlayQuote(quote: PlayerPropQuote) {
+  return [quote.bookmakerKey ?? "", quote.bookmaker].some((name) =>
+    normalize(name).includes("99play"),
+  );
+}
+
+function marketReferenceKey(line: MarketLine) {
+  return `${line.eventId}:${normalize(line.player)}:${line.market}`;
+}
+
 function bestOverQuote(marketLine: MarketLine) {
   return marketLine.quotes
     .filter((quote) => quote.side === "Over")
@@ -490,6 +500,13 @@ export function PlayerMarketExplorer() {
   }, [teamMarketLines, players]);
   const today = formatAppDate(new Date(), "yyyy-MM-dd");
   const highHitLines = useMemo(() => {
+    // Compare only with actual 99play lines returned for the same event and market.
+    const referenceLines = new Map<string, number[]>();
+    for (const line of allMarketLines) {
+      if (!line.quotes.some((quote) => quote.side === "Over" && is99PlayQuote(quote))) continue;
+      const key = marketReferenceKey(line);
+      referenceLines.set(key, [...(referenceLines.get(key) ?? []), line.line]);
+    }
     const qualified = allMarketLines.flatMap((marketLine) => {
       const player = players.find(
         (item) => normalize(item.player) === normalize(marketLine.player),
@@ -503,11 +520,18 @@ export function PlayerMarketExplorer() {
         player.logs.length < 10 ||
         formatAppDate(marketLine.commenceTime, "yyyy-MM-dd") !== today
       ) return [];
-      const quote = marketLine.quotes
+      const references = referenceLines.get(marketReferenceKey(marketLine)) ?? [];
+      const referenceDistance = references.length
+        ? Math.min(...references.map((line) => Math.abs(line - marketLine.line)))
+        : null;
+      const quotes = marketLine.quotes
         .filter((item) => item.side === "Over" && item.price !== 0)
         .map((item) => ({ ...item, decimal: decimalPrice(item.price) }))
-        .filter((item) => item.decimal >= MAIN_MIN_ODDS && item.decimal <= MAIN_MAX_ODDS)
-        .sort((a, b) => b.decimal - a.decimal)[0];
+        .filter((item) => Number.isFinite(item.decimal) && item.decimal > 1)
+        .filter((item) => references.length > 0 ||
+          (item.decimal >= MAIN_MIN_ODDS && item.decimal <= MAIN_MAX_ODDS))
+        .sort((a, b) => Number(is99PlayQuote(b)) - Number(is99PlayQuote(a)) || b.decimal - a.decimal);
+      const quote = quotes[0];
       if (!quote) return [];
       // Only compare today's game with ten games from the current season.
       if (
@@ -521,24 +545,25 @@ export function PlayerMarketExplorer() {
       if (sample.length !== 10 || hits !== 10) return [];
       const average =
         values.reduce((sum, value) => sum + value, 0) / sample.length;
-      return [{ player, marketLine, hits, sample: sample.length, average, quote }];
+      return [{ player, marketLine, hits, sample: sample.length, average, quote, referenceDistance }];
     });
 
-    // PropLine can return slightly different main lines across books. Keep one
-    // card per player and market, showing the highest qualifying line.
+    // Prefer 99play, then the closest available line to its quote. Without a
+    // reference, retain the highest qualifying line in the existing odds range.
     const unique = new Map<string, (typeof qualified)[number]>();
     for (const item of qualified) {
       const key = `${item.player.playerId}:${item.marketLine.market}`;
       const current = unique.get(key);
-      if (
-        !current ||
-        item.marketLine.line > current.marketLine.line ||
-        (item.marketLine.line === current.marketLine.line &&
-          Date.parse(item.marketLine.commenceTime) <
-            Date.parse(current.marketLine.commenceTime))
-      ) {
+      if (!current) {
         unique.set(key, item);
+        continue;
       }
+      const preference =
+        Number(is99PlayQuote(item.quote)) - Number(is99PlayQuote(current.quote)) ||
+        (current.referenceDistance ?? 0) - (item.referenceDistance ?? 0) ||
+        item.marketLine.line - current.marketLine.line ||
+        Date.parse(current.marketLine.commenceTime) - Date.parse(item.marketLine.commenceTime);
+      if (preference > 0) unique.set(key, item);
     }
 
     return Array.from(unique.values()).sort(
@@ -835,7 +860,8 @@ export function PlayerMarketExplorer() {
                   <p className="mt-1 max-w-3xl text-sm leading-5 text-white/55">
                     Jogos de hoje · até sete atletas por time com média de 20
                     minutos ou mais · linhas de Mais de comparadas com dez jogos
-                    desta temporada. Odds decimais entre 1,20 e 1,30.
+                    desta temporada. Prioridade para 99play. Sem essa linha,
+                    usamos a mais próxima quando há referência disponível.
                   </p>
                 </div>
                 <div className="flex items-center gap-3">
@@ -937,6 +963,13 @@ export function PlayerMarketExplorer() {
                           <p className="mt-1 text-xs text-[#8FF0C5]">
                             Odd {item.quote.decimal.toFixed(2).replace(".", ",")} · {item.quote.bookmaker}
                           </p>
+                          {!is99PlayQuote(item.quote) && (
+                            <p className="mt-1 text-[10px] text-white/50">
+                              {item.referenceDistance !== null
+                                ? `Diferença para a linha 99play: ${item.referenceDistance.toLocaleString("pt-BR")}`
+                                : "Sem linha 99play disponível para comparação"}
+                            </p>
+                          )}
                         </div>
                         <div className="mt-3 grid grid-cols-3 gap-1.5">
                           {getLineRates(item.player, item.marketLine).map(
