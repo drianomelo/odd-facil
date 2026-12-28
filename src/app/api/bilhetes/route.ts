@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { and, desc, eq, gte, inArray, lte } from 'drizzle-orm';
 import { z } from 'zod';
+import { gradePlayerProp } from '@/lib/analysis/player-prop-grading';
 import { db } from '@/lib/db';
 import { playerGameStats, playerPropTicketLegs, playerPropTickets } from '@/lib/db/schema';
 import { BETBY_PLAYER_PROP_MARKETS } from '@/lib/analysis/player-props';
@@ -20,6 +21,7 @@ const legSchema = z.object({
 });
 
 const ticketSchema = z.object({
+  ticket_date: z.string().optional(),
   label: z.string().trim().max(100).optional(),
   bookmaker: z.string().trim().min(1).max(100),
   stake_amount: z.number().finite().gt(0).max(1000000),
@@ -101,8 +103,28 @@ function actualReturn(ticket: typeof playerPropTickets.$inferSelect, legs: Ticke
   return stake * winningLegs.reduce((total, leg) => total * americanToDecimal(leg.american_odds!), 1);
 }
 
+const roundDate = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/New_York' });
+function previousDates() {
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/Bahia' }).format(new Date());
+  return [1, 2, 3].map(days => new Date(Date.parse(today) - days * 86400000).toISOString().slice(0, 10));
+}
+
+async function recentStats(dates: string[]) {
+  const rows = await db.select({
+    id: playerGameStats.event_id, time: playerGameStats.game_date,
+    team: playerGameStats.team, opponent: playerGameStats.opponent,
+    player: playerGameStats.player_name, played: playerGameStats.played,
+    points: playerGameStats.points, rebounds: playerGameStats.rebounds,
+    assists: playerGameStats.assists, threes: playerGameStats.threes,
+  }).from(playerGameStats).where(gte(playerGameStats.game_date, new Date(dates[2])));
+  return rows.map(row => ({ ...row, date: roundDate.format(row.time) }))
+    .filter(row => dates.includes(row.date));
+}
+
 export async function GET() {
   try {
+    const dates = previousDates();
+    const recent = await recentStats(dates);
     const tickets = await db.select().from(playerPropTickets)
       .where(inArray(playerPropTickets.source, ['manual', 'personal']))
       .orderBy(desc(playerPropTickets.created_at));
@@ -118,6 +140,12 @@ export async function GET() {
         ))
       : [];
     return NextResponse.json({
+      dates,
+      recentGames: Array.from(new Set(recent.map(row => row.id))).map(id => {
+        const roster = recent.filter(row => row.id === id);
+        const { date, time, team, opponent } = roster[0];
+        return { id, date, time, team, opponent, roster: roster.map(({ player, team }) => ({ player, team })) };
+      }),
       tickets: tickets.map(ticket => {
         const ticketLegs = legs
           .filter(leg => leg.ticket_id === ticket.id)
@@ -145,6 +173,30 @@ export async function POST(request: NextRequest) {
     }
 
     const input = parsed.data;
+    const dates = previousDates();
+    const day = input.ticket_date;
+    if (day !== undefined && !dates.includes(day)) {
+      return NextResponse.json({ error: 'Escolha um dos três dias anteriores.' }, { status: 400 });
+    }
+    const rows = day ? await recentStats(dates) : [];
+    const matches = input.legs.map(leg => rows.find(row =>
+      row.date === day && row.id === leg.event_id && row.time.getTime() === Date.parse(leg.commence_time)
+      && row.team === leg.player_team && row.opponent === leg.opponent_team
+      && normalizedName(row.player) === normalizedName(leg.player_name)));
+    if (day ? matches.some(row => !row) : input.legs.some(leg => Date.parse(leg.commence_time) < Date.now())) {
+      return NextResponse.json({ error: 'Confira a data, a partida e o jogador de cada seleção.' }, { status: 400 });
+    }
+    const grades = matches.map((row, index) => {
+      if (!row) return {};
+      const leg = input.legs[index];
+      const actual = row.played ? {
+        player_points: row.points, player_rebounds: row.rebounds, player_assists: row.assists,
+        player_threes: row.threes, player_rebounds_assists: row.rebounds + row.assists,
+        player_points_rebounds_assists: row.points + row.rebounds + row.assists,
+      }[leg.market] : undefined;
+      return { player_name: row.player, actual_value: actual?.toString() ?? null,
+        result: gradePlayerProp(leg.selection, leg.line, actual), graded_at: new Date() };
+    });
     const decimalLegOdds = input.legs.map(leg => leg.decimal_odds);
     const productOdds = decimalLegOdds.every((odds): odds is number => odds !== undefined)
       ? decimalLegOdds.reduce((total, odds) => total * odds, 1)
@@ -159,6 +211,7 @@ export async function POST(request: NextRequest) {
     const created = await db.transaction(async tx => {
       const [ticket] = await tx.insert(playerPropTickets).values({
         source: 'manual',
+        created_at: day ? new Date(day + 'T12:00:00-03:00') : new Date(),
         kind: input.legs.length > 1 ? 'parlay' : 'single',
         label: input.label || `Bilhete · ${input.legs.length} ${input.legs.length === 1 ? 'seleção' : 'seleções'}`,
         bookmaker: input.bookmaker,
@@ -182,6 +235,7 @@ export async function POST(request: NextRequest) {
         line: String(leg.line),
         selection: leg.selection,
         american_odds: leg.decimal_odds === undefined ? null : decimalToAmerican(leg.decimal_odds),
+        ...grades[position],
         bookmaker: input.bookmaker,
       }))).returning();
 

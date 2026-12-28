@@ -63,6 +63,8 @@ type SavedLeg = Omit<DraftLeg, "commence_time" | "player_team" | "opponent_team"
 };
 
 type GameOption = Game & { historical?: boolean };
+type RecentGame = { id: string; date: string; time: string; team: string; opponent: string;
+  roster: { player: string; team: string }[] };
 type PlayerCategory = "favorite" | "attention" | "stop";
 
 type SavedTicket = {
@@ -312,6 +314,17 @@ function TicketNetChart({ items }: { items: TicketNetPoint[] }) {
 export default function BilhetesPage() {
   const [tickets, setTickets] = useState<SavedTicket[]>([]);
   const [games, setGames] = useState<GameOption[]>([]);
+  const [recentGames, setRecentGames] = useState<RecentGame[]>([]);
+  const [dates, setDates] = useState<string[]>([]);
+  const [ticketDate, setTicketDate] = useState("");
+  const [teamFilter, setTeamFilter] = useState("");
+  const pastGames: GameOption[] = recentGames.filter(game => game.date === ticketDate).map(game => ({
+    id: game.id, league: "NBA", status: "finished", historical: true, markets: [],
+    updated_at: game.time, commence_time: game.time,
+    home_team: { id: game.team, name: game.team, league: "NBA", abbreviation: "" },
+    away_team: { id: game.opponent, name: game.opponent, league: "NBA", abbreviation: "" },
+  }));
+  const gameOptions = ticketDate ? pastGames : games;
   const [players, setPlayers] = useState<RosterPlayer[]>([]);
   const [loading, setLoading] = useState(true);
   const [optionsLoading, setOptionsLoading] = useState(true);
@@ -345,6 +358,8 @@ export default function BilhetesPage() {
     const body = await response.json();
     if (!response.ok) throw new Error(body.error || "Não consegui carregar seus bilhetes.");
     setTickets(body.tickets || []);
+    setDates(body.dates);
+    setRecentGames(body.recentGames);
   }
 
   async function refreshTicketResults() {
@@ -376,6 +391,10 @@ export default function BilhetesPage() {
       fetch("/api/bilhetes", { cache: "no-store" }).then(async response => {
         const body = await response.json();
         if (!response.ok) throw new Error(body.error || "Não consegui carregar seus bilhetes.");
+        if (active) {
+          setDates(body.dates);
+          setRecentGames(body.recentGames);
+        }
         return body.tickets as SavedTicket[];
       }),
       fetch("/api/games", { cache: "no-store" }).then(async response => {
@@ -413,7 +432,7 @@ export default function BilhetesPage() {
     return () => { active = false; };
   }, []);
 
-  const selectedGame = games.find(game => game.id === gameId) || null;
+  const selectedGame = gameOptions.find(game => game.id === gameId) || null;
   const playerTeam = selectedGame
     ? teamSide === "home" ? selectedGame.home_team.name : selectedGame.away_team.name
     : "";
@@ -438,6 +457,8 @@ export default function BilhetesPage() {
     : calculatedReturn;
   const hasUncommittedLeg = editingDraftIndex !== null || Boolean(playerName.trim() || line.trim() || legOdds.trim());
 
+  const teams = Array.from(new Set(tickets.flatMap(ticket => ticket.legs.flatMap(leg =>
+    leg.player_team ? [leg.player_team] : [])))).sort();
   const playerStats = useMemo(() => {
     const byName = new Map<string, {
       player: string;
@@ -450,6 +471,7 @@ export default function BilhetesPage() {
       markets: Set<string>;
     }>();
     for (const leg of tickets.flatMap(ticket => ticket.legs)) {
+      if (teamFilter && leg.player_team !== teamFilter) continue;
       const key = normalize(leg.player_name);
       const item = byName.get(key) || {
         player: leg.player_name,
@@ -489,7 +511,7 @@ export default function BilhetesPage() {
         if (a.category === "stop") return (a.rate ?? 0) - (b.rate ?? 0) || b.decided - a.decided;
         return (b.rate ?? 0) - (a.rate ?? 0) || b.decided - a.decided;
       });
-  }, [tickets]);
+  }, [tickets, teamFilter]);
 
   const ticketCharts = useMemo(() => {
     const counts = {
@@ -552,7 +574,7 @@ export default function BilhetesPage() {
     : null;
   const selectedPlayerResults = selectedPlayer
     ? tickets.flatMap(ticket => ticket.legs
-      .filter(leg => normalize(leg.player_name) === normalize(selectedPlayer.player))
+      .filter(leg => (!teamFilter || leg.player_team === teamFilter) && normalize(leg.player_name) === normalize(selectedPlayer.player))
       .map(leg => ({ ticket, leg })))
       .sort((a, b) => Date.parse(b.leg.commence_time || b.ticket.created_at) - Date.parse(a.leg.commence_time || a.ticket.created_at))
     : [];
@@ -596,7 +618,7 @@ export default function BilhetesPage() {
 
   function editDraftLeg(index: number) {
     const leg = draft[index];
-    const selectedGame = games.find(game => game.id === leg.event_id);
+    const selectedGame = gameOptions.find(game => game.id === leg.event_id);
     if (selectedGame) {
       setGameId(selectedGame.id);
       setTeamSide(normalize(leg.player_team) === normalize(selectedGame.home_team.name) ? "home" : "away");
@@ -651,6 +673,7 @@ export default function BilhetesPage() {
 
     setGames(mergedGames);
     setEditingTicketId(ticket.id);
+    setTicketDate("");
     setEditingDraftIndex(null);
     setLabel(ticket.label || "");
     setBookmaker(ticket.bookmaker);
@@ -683,6 +706,7 @@ export default function BilhetesPage() {
   }
 
   function resetTicketForm() {
+    setTicketDate("");
     const upcomingGames = games.filter(game => !game.historical);
     setGames(upcomingGames);
     setGameId(upcomingGames[0]?.id || "");
@@ -717,6 +741,7 @@ export default function BilhetesPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           label,
+          ticket_date: ticketDate || undefined,
           bookmaker: bookmaker.trim(),
           stake_amount: stakeValue,
           combined_decimal_odds: finalOdds,
@@ -731,7 +756,7 @@ export default function BilhetesPage() {
       resetTicketForm();
       setMessage(wasEditing
         ? "Bilhete atualizado. As novas seleções serão apuradas quando os boxscores entrarem na base."
-        : "Bilhete salvo. As seleções serão apuradas quando os boxscores entrarem na base.");
+        : ticketDate ? "Bilhete salvo e apurado." : "Bilhete salvo. As seleções serão apuradas quando os boxscores entrarem na base.");
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Falha ao salvar o bilhete.");
     } finally {
@@ -882,6 +907,23 @@ export default function BilhetesPage() {
                 <Trophy size={18} className="text-[#8CCBEE]" /> Jogadores apostados
               </h2>
               <p className="mt-1 text-sm text-white/50">Taxa baseada apenas em seleções acertadas ou erradas; push e anuladas ficam fora do cálculo.</p>
+              <details className="relative mt-3 w-full max-w-xs text-sm"
+                onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false; }}
+                onKeyDown={event => { if (event.key === "Escape") event.currentTarget.open = false; }}>
+                <summary className="flex h-11 cursor-pointer items-center gap-2 rounded-lg border border-white/10 bg-[#090B0D] px-3" aria-label={`Filtrar por time, ${teamFilter || "Todos os times"}`}>
+                  {teamFilter && <TeamLogo team={teamFilter} size="xs" />}
+                  {teamFilter || "Todos os times"}<span className="ml-auto">▾</span>
+                </summary>
+                <div className="absolute z-20 mt-1 max-h-64 w-full overflow-auto rounded-lg border border-white/10 bg-[#111416] p-1 shadow-xl">
+                  {["", ...teams].map(team => (
+                    <button key={team} type="button" aria-pressed={teamFilter === team}
+                      onClick={event => { setTeamFilter(team); event.currentTarget.closest("details")!.open = false; }}
+                      className="flex w-full items-center gap-2 rounded-md px-3 py-2 text-left hover:bg-white/10 aria-pressed:bg-[#00519F]/30">
+                      {team && <TeamLogo team={team} size="xs" />}{team || "Todos os times"}
+                    </button>
+                  ))}
+                </div>
+              </details>
             </div>
             <p className="max-w-xl text-[11px] leading-5 text-white/35">
               Favorito: 70% ou mais · Pare: 40% ou menos · ambas as faixas exigem 4 resultados. Amostras menores ficam em Atenção.
@@ -1024,13 +1066,29 @@ export default function BilhetesPage() {
               </div>
 
               <form onSubmit={addLeg} className="grid gap-3 sm:grid-cols-2">
+                {!editingTicketId && <label className="block text-xs font-semibold text-white/55 sm:col-span-2">
+                  Data da rodada
+                  <select value={ticketDate} disabled={optionsLoading || draft.length > 0}
+                    onChange={event => {
+                      const day = event.target.value;
+                      setTicketDate(day);
+                      setGameId((day ? recentGames.find(game => game.date === day) : games[0])?.id || "");
+                      setPlayerName("");
+                      setTeamSide("home");
+                    }}
+                    className="mt-1.5 h-11 w-full rounded-lg border border-white/10 bg-[#090B0D] px-3 text-sm text-white disabled:opacity-60">
+                    <option value="">Hoje e próximos jogos</option>
+                    {dates.map(day => <option key={day} value={day}>{day.split("-").reverse().join("/")}</option>)}
+                  </select>
+                  {draft.length > 0 && <span className="mt-1 block">Remova as seleções para trocar a rodada.</span>}
+                </label>}
                 <label className="block text-xs font-semibold text-white/55 sm:col-span-2">
                   Partida
-                  <select value={gameId} onChange={event => setGameId(event.target.value)} disabled={optionsLoading || !games.length} required className="mt-1.5 h-11 w-full rounded-lg border border-white/10 bg-[#090B0D] px-3 text-sm text-white outline-none focus:border-[#00519F] disabled:opacity-50">
+                  <select value={gameId} onChange={event => { setGameId(event.target.value); setPlayerName(""); }} disabled={optionsLoading || !gameOptions.length} required className="mt-1.5 h-11 w-full rounded-lg border border-white/10 bg-[#090B0D] px-3 text-sm text-white outline-none focus:border-[#00519F] disabled:opacity-50">
                     <option value="">{optionsLoading ? "Carregando agenda…" : "Selecione uma partida"}</option>
-                    {games.map(game => <option key={game.id} value={game.id}>{dateTime(game.commence_time)} · {game.away_team.name} × {game.home_team.name}{game.historical ? " · histórico" : ""}</option>)}
+                    {gameOptions.map(game => <option key={game.id} value={game.id}>{dateTime(game.commence_time)} · {game.away_team.name} × {game.home_team.name}{game.historical ? " · histórico" : ""}</option>)}
                   </select>
-                  {!optionsLoading && !games.length && <span className="mt-1 block font-normal text-amber-200/75">Não encontrei partidas futuras na agenda agora.</span>}
+                  {!optionsLoading && !gameOptions.length && <span className="mt-1 block font-normal text-amber-200/75">{ticketDate ? "Nenhum jogo importado nessa rodada. Atualize os dados." : "Nenhuma partida futura disponível."}</span>}
                 </label>
                 <label className="block text-xs font-semibold text-white/55">
                   Time do jogador
@@ -1045,7 +1103,7 @@ export default function BilhetesPage() {
                   Jogador
                   <span className="relative mt-1.5 block">
                     <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-white/35" />
-                    <input list="ticket-player-suggestions" value={playerName} onChange={event => setPlayerName(event.target.value)} autoComplete="off" required placeholder="Busque ou digite o nome" className="h-11 w-full rounded-lg border border-white/10 bg-[#090B0D] pl-9 pr-3 text-sm text-white outline-none placeholder:text-white/30 focus:border-[#00519F]" />
+                    {ticketDate ? (<select required value={playerName} onChange={event => setPlayerName(event.target.value)} className="h-11 w-full rounded-lg border border-white/10 bg-[#090B0D] pl-9 text-sm text-white"><option value="">Selecione o jogador</option>{recentGames.find(game => game.id === gameId)?.roster.filter(row => row.team === playerTeam).map(row => <option key={row.player}>{row.player}</option>)}</select>) : <input list="ticket-player-suggestions" value={playerName} onChange={event => setPlayerName(event.target.value)} autoComplete="off" required placeholder="Busque ou digite o nome" className="h-11 w-full rounded-lg border border-white/10 bg-[#090B0D] pl-9 pr-3 text-sm text-white outline-none placeholder:text-white/30 focus:border-[#00519F]" />}
                     <datalist id="ticket-player-suggestions">{rosterSuggestions.map(player => <option key={player.playerId} value={player.player}>{player.minutes.toFixed(1)} min por jogo</option>)}</datalist>
                   </span>
                   <span className="mt-1 block font-normal text-white/35">Sugestões da base; também é possível digitar outro nome.</span>
